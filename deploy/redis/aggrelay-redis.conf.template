@@ -1,0 +1,31 @@
+# Redis 7.4 初始缓存配置；持久化须在 fork 峰值评估后单独启用。
+bind 127.0.0.1
+protected-mode yes
+port 6379
+daemonize no
+supervised systemd
+pidfile /run/redis/aggrelay-redis.pid
+loglevel notice
+logfile /var/log/redis/aggrelay-redis.log
+dir /var/lib/redis
+databases 1
+
+maxmemory 512mb
+maxmemory-policy allkeys-lru
+maxmemory-clients 10%
+maxclients 128
+client-output-buffer-limit normal 1mb 512kb 60
+client-output-buffer-limit pubsub 1mb 512kb 60
+timeout 300
+tcp-keepalive 60
+
+# 当前仅保存可重建缓存，权威数据必须位于 PostgreSQL。
+save ""
+appendonly no
+
+slowlog-log-slower-than 10000
+slowlog-max-len 128
+latency-monitor-threshold 100
+
+# ACL 文件不得直接保留示例占位值。
+aclfile /etc/redis/aggrelay-users.acl

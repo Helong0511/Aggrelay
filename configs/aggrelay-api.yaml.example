@@ -1,0 +1,100 @@
+# Aggrelay API 示例配置（不含任何秘密）。
+# 复制为 configs/aggrelay-api.yaml 后按环境修改；该文件不提交真实密码。
+# 秘密仅通过环境变量提供：AGGRELAY_DB_PASSWORD、AGGRELAY_REDIS_PASSWORD、AGGRELAY_JWT_SECRET、AGGRELAY_WEBHOOK_SECRET。
+# AGGRELAY_JWT_SECRET 必须至少 32 字节；AGGRELAY_WEBHOOK_SECRET 至少 16 字节。
+
+Name: aggrelay-api
+Host: 127.0.0.1
+Port: 8080
+Mode: pro
+Timeout: 20000
+MaxConns: 128
+MaxBytes: 104857600
+CpuThreshold: 900
+
+Log:
+  Level: info
+  Mode: console
+  Encoding: json
+
+Database:
+  Host: 127.0.0.1
+  Port: 6432
+  Name: aggrelay
+  User: aggrelay_api
+  PasswordEnv: AGGRELAY_DB_PASSWORD
+  SSLMode: disable
+  MaxOpenConns: 32
+  MaxIdleConns: 16
+  ConnMaxLifetimeSeconds: 1800
+  ConnMaxIdleTimeSeconds: 300
+  ConnectTimeoutMs: 3000
+
+Redis:
+  Host: 127.0.0.1
+  Port: 6379
+  Username: aggrelay
+  PasswordEnv: AGGRELAY_REDIS_PASSWORD
+  DialTimeoutMs: 1000
+  ReadTimeoutMs: 800
+  WriteTimeoutMs: 800
+  MaxConcurrent: 64
+
+App:
+  ReadHeaderTimeoutMs: 5000
+  IdleTimeoutMs: 60000
+  MaxHeaderBytes: 32768
+  ShutdownTimeoutMs: 25000
+  # 同时执行的 API 请求上限，低于 MaxConns，过载时立即返回 503 而不排队。
+  MaxInFlight: 64
+
+Auth:
+  JWTSecretEnv: AGGRELAY_JWT_SECRET
+  JWTIssuer: aggrelay-api
+  JWTAudience: aggrelay-web
+  JWTTTLMinutes: 60
+
+# 进程内登录限流：按客户端地址令牌桶，桶数量有上限以约束内存。
+RateLimit:
+  LoginPerSecond: 5
+  LoginBurst: 10
+  MaxKeys: 10000
+
+# 本地文件存储：正式对象只落在 RootDir 内，不进入任何静态服务目录。
+# 单次上传上限；HTTP MaxBytes 必须不小于该值，否则启动校验失败。
+FileStorage:
+  RootDir: ./data/files
+  MaxUploadBytes: 104857600
+  # 逻辑删除后保留时长（小时），到期由后台任务物理清理元数据与对象。
+  PurgeRetentionHours: 168
+  # 后台物理清理任务的运行间隔（分钟）。
+  PurgeIntervalMinutes: 60
+  # 分片上传默认分片大小（字节），范围 1MiB～64MiB。
+  ChunkSizeBytes: 8388608
+  # 分片上传会话有效期（小时），范围 1～168。
+  UploadSessionTTLHours: 24
+  # 过期分片会话清理任务的运行间隔（分钟），范围 1～1440。
+  UploadCleanupIntervalMinutes: 60
+
+# 外部回调签名校验：密钥只从环境变量读取。
+# 未配置 AGGRELAY_WEBHOOK_SECRET 时服务仍可启动，但回调接口返回 503。
+Webhook:
+  SecretEnv: AGGRELAY_WEBHOOK_SECRET
+  # 允许的时钟偏差（秒），范围 30～900。
+  TimestampToleranceSeconds: 300
+
+# Outbox 投递 Worker：单进程循环领取事件并分发给注册消费者（至少投递一次，靠消费者幂等去重）。
+# 所有字段可选，缺省取下列值；仅在确需调优时覆盖。
+EventWorker:
+  # 轮询间隔（毫秒），范围 100～60000。
+  PollIntervalMs: 1000
+  # 单次领取条数，范围 1～100。
+  BatchSize: 10
+  # 领取租约（秒），范围 1～3600；租约内其它实例不会重复领取。
+  LeaseSeconds: 60
+  # 最大重试次数，范围 1～100；超过后事件进入死信，可由事件重试接口人工重置。
+  MaxAttempts: 10
+  # 指数退避基数（秒），范围 1～60。
+  BackoffBaseSeconds: 1
+  # 指数退避上限（秒），范围 1～3600，且不小于基数。
+  BackoffMaxSeconds: 3600

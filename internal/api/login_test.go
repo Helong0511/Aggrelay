@@ -1,0 +1,318 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"aggrelay/internal/audit"
+	"aggrelay/internal/auth"
+	"aggrelay/internal/user"
+)
+
+const (
+	testTenantID = "11111111-1111-1111-1111-111111111111"
+	testPassword = "correct-password"
+	testTTL      = time.Hour
+)
+
+type stubStore struct {
+	u    *user.User
+	err  error
+	hits int
+}
+
+func (s *stubStore) FindByUsername(context.Context, string, string) (*user.User, error) {
+	s.hits++
+	return s.u, s.err
+}
+
+type stubIssuer struct {
+	token  string
+	err    error
+	tenant string
+	uid    string
+}
+
+func (s *stubIssuer) Issue(tenantID, userID string, _ time.Time) (string, error) {
+	s.tenant, s.uid = tenantID, userID
+	return s.token, s.err
+}
+
+func activeUser(t *testing.T, password string) *user.User {
+	t.Helper()
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("生成测试哈希失败: %v", err)
+	}
+	return &user.User{
+		ID:           "user-1",
+		TenantID:     testTenantID,
+		Username:     "alice",
+		PasswordHash: hash,
+		Status:       user.StatusActive,
+	}
+}
+
+func newLoginHandler(t *testing.T, store LoginStore, issuer TokenIssuer) *LoginHandler {
+	t.Helper()
+	return newLoginHandlerWithAudit(t, store, issuer, nil)
+}
+
+func newLoginHandlerWithAudit(t *testing.T, store LoginStore, issuer TokenIssuer,
+	recorder audit.Recorder) *LoginHandler {
+	t.Helper()
+	handler, err := NewLoginHandler(store, issuer, testTTL, recorder)
+	if err != nil {
+		t.Fatalf("构造登录处理器失败: %v", err)
+	}
+	handler.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
+	return handler
+}
+
+func newLoginRequest(body string) *http.Request {
+	return httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+}
+
+func TestLoginSuccess(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	issuer := &stubIssuer{token: "signed-token"}
+	handler := newLoginHandler(t, store, issuer)
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("登录应成功, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("登录响应必须禁止缓存, got %q", got)
+	}
+	var resp loginResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("响应不是合法 JSON: %v", err)
+	}
+	if resp.Token != "signed-token" || resp.TokenType != "Bearer" || resp.ExpiresIn != 3600 {
+		t.Fatalf("响应字段不匹配: %+v", resp)
+	}
+	if issuer.tenant != testTenantID || issuer.uid != "user-1" {
+		t.Fatalf("签发器应收到用户租户与 ID, got %q %q", issuer.tenant, issuer.uid)
+	}
+}
+
+func TestLoginRejectsWrongPassword(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	issuer := &stubIssuer{token: "unused"}
+	handler := newLoginHandler(t, store, issuer)
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"wrong-password"}`))
+
+	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+	if issuer.token != "unused" || issuer.tenant != "" {
+		t.Fatal("凭据失败时不应签发令牌")
+	}
+}
+
+func TestLoginHidesUnknownUser(t *testing.T) {
+	store := &stubStore{err: user.ErrNotFound}
+	issuer := &stubIssuer{token: "unused"}
+	handler := newLoginHandler(t, store, issuer)
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"ghost","password":"whatever"}`))
+
+	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+	if body := recorder.Body.String(); strings.Contains(body, "不存在") {
+		t.Fatalf("错误信息不得泄露用户是否存在: %s", body)
+	}
+}
+
+func TestLoginRejectsInactiveUser(t *testing.T) {
+	inactive := activeUser(t, testPassword)
+	inactive.Status = "disabled"
+	handler := newLoginHandler(t, &stubStore{u: inactive}, &stubIssuer{token: "unused"})
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+}
+
+func TestLoginRejectsInvalidInput(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"非法 JSON", `{"tenant_id":`},
+		{"租户非 UUID", `{"tenant_id":"tenant-a","username":"alice","password":"x"}`},
+		{"用户名空白", `{"tenant_id":"` + testTenantID + `","username":"   ","password":"x"}`},
+		{"密码为空", `{"tenant_id":"` + testTenantID + `","username":"alice","password":""}`},
+		{"密码超长", `{"tenant_id":"` + testTenantID + `","username":"alice","password":"` + strings.Repeat("p", maxPasswordLength+1) + `"}`},
+	}
+	for _, tc := range cases {
+		store := &stubStore{}
+		handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
+
+		recorder := httptest.NewRecorder()
+		handler.Login(recorder, newLoginRequest(tc.body))
+
+		assertLoginError(t, recorder, http.StatusBadRequest, "invalid_request")
+		if store.hits != 0 {
+			t.Fatalf("%s: 参数非法时不应查询用户", tc.name)
+		}
+	}
+}
+
+func TestLoginRejectsOversizedBody(t *testing.T) {
+	store := &stubStore{}
+	handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
+	body := `{"tenant_id":"` + testTenantID + `","username":"alice","password":"` +
+		strings.Repeat("p", maxLoginBodyBytes) + `"}`
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(body))
+
+	assertLoginError(t, recorder, http.StatusBadRequest, "invalid_request")
+}
+
+func TestLoginReturnsInternalErrorOnStoreFailure(t *testing.T) {
+	handler := newLoginHandler(t, &stubStore{err: errors.New("connection reset")}, &stubIssuer{token: "unused"})
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"x"}`))
+
+	assertLoginError(t, recorder, http.StatusInternalServerError, "internal_error")
+}
+
+func TestLoginReturnsInternalErrorOnIssueFailure(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	handler := newLoginHandler(t, store, &stubIssuer{err: errors.New("sign failed")})
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, recorder, http.StatusInternalServerError, "internal_error")
+}
+
+func TestNewLoginHandlerValidatesDependencies(t *testing.T) {
+	if _, err := NewLoginHandler(nil, &stubIssuer{}, testTTL, nil); err == nil {
+		t.Fatal("缺少存储应构造失败")
+	}
+	if _, err := NewLoginHandler(&stubStore{}, nil, testTTL, nil); err == nil {
+		t.Fatal("缺少签发器应构造失败")
+	}
+	if _, err := NewLoginHandler(&stubStore{}, &stubIssuer{}, 0, nil); err == nil {
+		t.Fatal("TTL 为 0 应构造失败")
+	}
+}
+
+type stubRecorder struct {
+	events []audit.Event
+	err    error
+}
+
+func (s *stubRecorder) Record(_ context.Context, e audit.Event) error {
+	s.events = append(s.events, e)
+	return s.err
+}
+
+func TestLoginWritesSuccessAudit(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	recorder := &stubRecorder{}
+	handler := newLoginHandlerWithAudit(t, store, &stubIssuer{token: "t"}, recorder)
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("登录应成功, got %d", response.Code)
+	}
+	if len(recorder.events) != 1 {
+		t.Fatalf("应写入 1 条审计, got %d", len(recorder.events))
+	}
+	event := recorder.events[0]
+	if event.Action != audit.ActionLogin || event.Resource != audit.ResourceSession {
+		t.Fatalf("审计动作不匹配: %+v", event)
+	}
+	if event.TenantID != testTenantID || event.UserID != "user-1" {
+		t.Fatalf("审计主体不匹配: %+v", event)
+	}
+	if event.Result != audit.ResultSuccess || event.Reason != "" {
+		t.Fatalf("成功审计结果不匹配: %+v", event)
+	}
+	if event.ClientIP == "" {
+		t.Fatal("审计应记录客户端地址")
+	}
+}
+
+func TestLoginWritesFailureAudit(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	recorder := &stubRecorder{}
+	handler := newLoginHandlerWithAudit(t, store, &stubIssuer{token: "unused"}, recorder)
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"wrong-password"}`))
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("错误密码应返回 401, got %d", response.Code)
+	}
+	if len(recorder.events) != 1 {
+		t.Fatalf("应写入 1 条审计, got %d", len(recorder.events))
+	}
+	event := recorder.events[0]
+	if event.Result != audit.ResultFailure || event.Reason != "invalid_credentials" {
+		t.Fatalf("失败审计结果不匹配: %+v", event)
+	}
+	if event.UserID != "" {
+		t.Fatalf("凭据失败时不得记录用户标识: %+v", event)
+	}
+}
+
+func TestLoginWritesAuditForUnknownUser(t *testing.T) {
+	store := &stubStore{err: user.ErrNotFound}
+	recorder := &stubRecorder{}
+	handler := newLoginHandlerWithAudit(t, store, &stubIssuer{token: "unused"}, recorder)
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"ghost","password":"whatever"}`))
+
+	if len(recorder.events) != 1 || recorder.events[0].Result != audit.ResultFailure {
+		t.Fatalf("用户不存在也应写入失败审计: %+v", recorder.events)
+	}
+}
+
+func TestLoginAuditFailureDoesNotBreakResponse(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	recorder := &stubRecorder{err: errors.New("审计库不可用")}
+	handler := newLoginHandlerWithAudit(t, store, &stubIssuer{token: "t"}, recorder)
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("审计失败不得阻断登录, got %d", response.Code)
+	}
+}
+
+func assertLoginError(t *testing.T, recorder *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if recorder.Code != status {
+		t.Fatalf("状态码应为 %d, got %d: %s", status, recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("Content-Type 不匹配: %q", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应体不是合法 JSON: %v", err)
+	}
+	if body["code"] != code {
+		t.Fatalf("错误码应为 %q, got %q", code, body["code"])
+	}
+}

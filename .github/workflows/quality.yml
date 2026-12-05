@@ -1,0 +1,72 @@
+name: quality
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.0
+      - name: G1 文档与 UTF-8 门禁
+        run: node --test tests/gates/docs.test.mjs
+
+  resource-budget:
+    needs: docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.0
+      - name: G2 资源预算不变量
+        run: node --test tests/gates/resource-budget.test.mjs
+
+  config-templates:
+    needs: resource-budget
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.0
+      - name: 阶段3配置模板静态门禁
+        run: node --test tests/gates/config-templates.test.mjs
+      - name: API 契约静态门禁
+        run: node --test tests/gates/openapi.test.mjs
+      - name: 明确证据边界
+        run: echo "Static gates passed; native Ubuntu service validation and full G3 remain unexecuted."
+
+  go:
+    needs: config-templates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 格式检查
+        run: test -z "$(gofmt -l ./internal ./cmd)"
+      - name: 编译
+        run: go build ./...
+      - name: 静态检查
+        run: go vet ./...
+      - name: 单元与竞态测试（不连接外部服务）
+        run: go test -race ./...
+      - name: 依赖漏洞扫描
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: 明确证据边界
+        run: echo "Go gates passed; integration tests are skipped without AGGRELAY_TEST_DATABASE_URL and AGGRELAY_TEST_REDIS_ADDR."

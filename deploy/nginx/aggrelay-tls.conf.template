@@ -1,0 +1,60 @@
+# Aggrelay 公网 HTTPS 入口模板（生产）。
+# 安装位置：/etc/nginx/conf.d/aggrelay-tls.conf，由 nginx.conf 的 http 块 include。
+# 占位内容必须在部署时替换：server_name 与证书路径；不要把占位域名或自签证书用于生产。
+
+# 访问日志不记录查询字符串，降低令牌和个人信息落盘的风险。
+log_format aggrelay_tls '$remote_addr - [$time_local] "$request_method $uri $server_protocol" '
+                        '$status $body_bytes_sent "$http_user_agent"';
+
+# 80 端口只做跳转，不承载业务流量。
+server {
+    listen 80;
+    listen [::]:80;
+    server_name REPLACE_WITH_PUBLIC_HOSTNAME;
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name REPLACE_WITH_PUBLIC_HOSTNAME;
+
+    # 证书由受控部署流程放置，私钥权限 0600 且属主 root。
+    ssl_certificate     /etc/aggrelay/tls/fullchain.pem;
+    ssl_certificate_key /etc/aggrelay/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:aggrelay_tls:10m;
+    ssl_session_timeout 1d;
+    ssl_prefer_server_ciphers off;
+
+    # 与 API 的 MaxUploadBytes（100 MiB）保持一致，避免网关先于应用拒绝合法上传。
+    client_max_body_size 100m;
+    client_header_timeout 10s;
+    client_body_timeout 60s;
+    send_timeout 60s;
+
+    access_log /var/log/nginx/aggrelay_tls_access.log aggrelay_tls;
+    error_log /var/log/nginx/aggrelay_tls_error.log warn;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    location / {
+        proxy_pass http://127.0.0.1:18080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 3s;
+        proxy_send_timeout 300s;
+        # 大文件上传与分片合并需要更长读超时，普通请求仍受应用自身超时约束。
+        proxy_read_timeout 300s;
+    }
+}

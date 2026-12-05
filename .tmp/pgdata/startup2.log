@@ -1,0 +1,32 @@
+2026-11-28 16:30:51.913 CST [25852] LOG:  starting PostgreSQL 15.17, compiled by Visual C++ build 1944, 64-bit
+2026-11-28 16:30:51.938 CST [25852] LOG:  listening on IPv6 address "::1", port 55440
+2026-11-28 16:30:51.940 CST [25852] LOG:  listening on IPv4 address "127.0.0.1", port 55440
+2026-11-28 16:30:52.314 CST [11668] LOG:  database system was shut down at 2026-11-28 13:55:17 CST
+2026-11-28 16:30:52.431 CST [25852] LOG:  database system is ready to accept connections
+2026-11-28 16:35:52.167 CST [24988] LOG:  checkpoint starting: time
+2026-11-28 16:40:21.368 CST [24988] LOG:  checkpoint complete: wrote 1932 buffers (11.8%); 0 WAL file(s) added, 0 removed, 1 recycled; write=261.908 s, sync=7.136 s, total=269.202 s; sync files=693, longest=0.511 s, average=0.011 s; distance=8978 kB, estimate=8978 kB
+2026-11-28 17:17:48.232 CST [27268] ERROR:  duplicate key value violates unique constraint "users_tenant_username_uniq"
+2026-11-28 17:17:48.232 CST [27268] DETAIL:  Key (tenant_id, username)=(a889b473-a2c0-44b7-ae8d-81ffffab9af4, integration-user) already exists.
+2026-11-28 17:17:48.232 CST [27268] STATEMENT:  INSERT INTO users (id, tenant_id, username, password_hash, status)
+	VALUES ($1::uuid, $2::uuid, $3, $4, $5)
+2026-11-28 17:17:55.196 CST [9372] ERROR:  duplicate key value violates unique constraint "files_object_key_key"
+2026-11-28 17:17:55.196 CST [9372] DETAIL:  Key (object_key)=(0743df82-978b-4e9a-aeb7-11cee4450489/202611/b20d2051-b423-40be-9531-7b6a4aafd554) already exists.
+2026-11-28 17:17:55.196 CST [9372] STATEMENT:  INSERT INTO files
+	(id, tenant_id, uploader_user_id, file_name, object_key, sha256, size_bytes, content_type, status)
+	VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9)
+2026-11-28 17:19:54.204 CST [24344] ERROR:  duplicate key value violates unique constraint "files_object_key_key"
+2026-11-28 17:19:54.204 CST [24344] DETAIL:  Key (object_key)=(90bbd1a9-c4bc-4440-860a-34286721d5c4/202611/7c2f2460-58f5-4e84-8155-01ab66474866) already exists.
+2026-11-28 17:19:54.204 CST [24344] STATEMENT:  INSERT INTO files
+	(id, tenant_id, uploader_user_id, file_name, object_key, sha256, size_bytes, content_type, status)
+	VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9)
+2026-11-28 17:19:54.829 CST [32188] ERROR:  duplicate key value violates unique constraint "users_tenant_username_uniq"
+2026-11-28 17:19:54.829 CST [32188] DETAIL:  Key (tenant_id, username)=(9fe6608b-a513-4bac-8aca-990d1253c6db, integration-user) already exists.
+2026-11-28 17:19:54.829 CST [32188] STATEMENT:  INSERT INTO users (id, tenant_id, username, password_hash, status)
+	VALUES ($1::uuid, $2::uuid, $3, $4, $5)
+2026-11-28 17:20:21.783 CST [25852] LOG:  received fast shutdown request
+2026-11-28 17:20:21.786 CST [25852] LOG:  aborting any active transactions
+2026-11-28 17:20:21.814 CST [25852] LOG:  background worker "logical replication launcher" (PID 27708) exited with exit code 1
+2026-11-28 17:20:21.823 CST [24988] LOG:  shutting down
+2026-11-28 17:20:21.825 CST [24988] LOG:  checkpoint starting: shutdown immediate
+2026-11-28 17:20:22.031 CST [24988] LOG:  checkpoint complete: wrote 45 buffers (0.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.113 s, sync=0.049 s, total=0.208 s; sync files=37, longest=0.005 s, average=0.002 s; distance=120 kB, estimate=8092 kB
+2026-11-28 17:20:22.261 CST [25852] LOG:  database system is shut down

@@ -1,0 +1,54 @@
+[Unit]
+Description=Aggrelay Go API
+Wants=network-online.target pgbouncer.service aggrelay-redis.service
+After=network-online.target pgbouncer.service aggrelay-redis.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=aggrelay
+Group=aggrelay
+WorkingDirectory=/data/Aggrelay
+# 秘密（数据库、Redis、JWT、Webhook）只从受控环境文件读取；文件权限 0600，属主 root。
+EnvironmentFile=/etc/aggrelay/aggrelay.env
+ExecStart=/data/Aggrelay/bin/aggrelay-api -config /etc/aggrelay/config.yaml
+Environment=GOMAXPROCS=4
+Environment=GOGC=100
+Environment=GOMEMLIMIT=1024MiB
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+SuccessExitStatus=0
+
+MemoryHigh=1280M
+MemoryMax=1536M
+CPUWeight=200
+IOWeight=100
+TasksMax=512
+LimitNOFILE=4096
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+RuntimeDirectory=aggrelay
+LogsDirectory=aggrelay
+ReadWritePaths=/data/Aggrelay /var/log/aggrelay
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aggrelay
+
+[Install]
+WantedBy=multi-user.target

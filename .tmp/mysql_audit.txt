@@ -1,0 +1,123 @@
+﻿
+== 基本信息 ==
+------------------------------------------------------------
+● mysql.service - MySQL Community Server
+     Loaded: loaded (/lib/systemd/system/mysql.service; enabled; vendor preset: enabled)
+     Active: active (running) since Fri 2026-12-04 11:45:10 CST; 9min ago
+    Process: 839 ExecStartPre=/usr/share/mysql/mysql-systemd-start pre (code=exited, status=0/SUCCESS)
+   Main PID: 1235 (mysqld)
+     Status: "Server is operational"
+      Tasks: 38 (limit: 4322)
+     Memory: 481.5M
+        CPU: 2.861s
+     CGroup: /system.slice/mysql.service
+             └─1235 /usr/sbin/mysqld
+
+Dec 04 11:45:08 VM-0-13-ubuntu systemd[1]: Starting MySQL Community Server...
+Dec 04 11:45:10 VM-0-13-ubuntu systemd[1]: Started MySQL Community Server.
+---
+mysql  Ver 8.0.46-0ubuntu0.22.04.5 for Linux on x86_64 ((Ubuntu))
+---
+/usr/sbin/mysqld  Ver 8.0.46-0ubuntu0.22.04.5 for Linux on x86_64 ((Ubuntu))
+---
+[stderr] hostnamectl: unrecognized option '--no-pager'
+
+== 硬件基线 ==
+------------------------------------------------------------
+total        used        free      shared  buff/cache   available
+Mem:           3.6Gi       646Mi       1.9Gi        41Mi       1.1Gi       2.7Gi
+---
+4
+cores
+---
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/vda2      ext4   50G   11G   37G  22% /
+---
+Filesystem      Inodes  IUsed   IFree IUse% Mounted on
+/dev/vda2      3276800 183853 3092947    6% /
+
+== 配置文件全貌 ==
+------------------------------------------------------------
+(empty)
+[stderr] bash: -c: line 1: syntax error near unexpected token `do'
+bash: -c: line 1: `echo --- 搜索配置文件 ---; sudo ls -la /etc/mysql/ /etc/mysql/mysql.conf.d/ /etc/mysql/conf.d/ 2>/dev/null; echo --- my.cnf 主配置 ---; sudo cat /etc/mysql/my.cnf 2>/dev/null; echo --- mysqld.cnf ---; sudo cat /etc/mysql/mysql.conf.d/mysqld.cnf 2>/dev/null; echo --- conf.d 其他 ---; sudo for f in /etc/mysql/conf.d/*.cnf; do echo "## $f"; sudo cat $f; done 2>/dev/null'
+
+== 核心参数 SHOW VARIABLES ==
+------------------------------------------------------------
+8.0.46-0ubuntu0.22.04.5
+bind_address	127.0.0.1
+character_set_server	utf8mb4
+collation_server	utf8mb4_0900_ai_ci
+innodb_buffer_pool_size	134217728
+innodb_file_per_table	ON
+innodb_flush_log_at_trx_commit	1
+innodb_flush_method	fsync
+innodb_log_file_size	50331648
+long_query_time	10.000000
+max_allowed_packet	67108864
+max_connect_errors	100
+max_connections	151
+port	3306
+slow_query_log	OFF
+wait_timeout	28800
+
+== 运行状态 SHOW STATUS ==
+------------------------------------------------------------
+(empty)
+
+== 当前连接/进程 ==
+------------------------------------------------------------
+---
+total_connections_now
+
+== 日志 ==
+------------------------------------------------------------
+--- error log ---
+2026-12-04T02:49:58.377033Z 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '127.0.0.1' port: 33060, socket: /var/run/mysqld/mysqlx.sock
+2026-12-04T02:49:58.377211Z 0 [System] [MY-010931] [Server] /usr/sbin/mysqld: ready for connections. Version: '8.0.46-0ubuntu0.22.04.5'  socket: '/var/run/mysqld/mysqld.sock'  port: 3306  (Ubuntu).
+2026-12-04T03:38:19.482441Z 12 [Warning] [MY-014084] [InnoDB] Threads are unable to reserve space in redo log which can't be reclaimed due to the 'log_checkpointer' consumer still lagging behind at LSN = 52524326. Consider increasing innodb_redo_log_capacity.
+2026-12-04T03:38:30.699658Z 12 [Warning] [MY-014084] [InnoDB] Threads are unable to reserve space in redo log which can't be reclaimed due to the 'log_checkpointer' consumer still lagging behind at LSN = 132712054. Consider increasing innodb_redo_log_capacity.
+2026-12-04T03:38:44.255334Z 12 [Warning] [MY-014084] [InnoDB] Threads are unable to reserve space in redo log which can't be reclaimed due to the 'log_checkpointer' consumer still lagging behind at LSN = 248813680. Consider increasing innodb_redo_log_capacity.
+2026-12-04T03:38:56.126541Z 12 [Warning] [MY-014084] [InnoDB] Threads are unable to reserve space in redo log which can't be reclaimed due to the 'log_checkpointer' consumer still lagging behind at LSN = 363656520. Consider increasing innodb_redo_log_capacity.
+2026-12-04T03:39:17.044364Z 0 [Warning] [MY-014084] [InnoDB] Threads are unable to reserve space in redo log which can't be reclaimed due to the 'log_checkpointer' consumer still lagging behind at LSN = 543120477. Consider increasing innodb_redo_log_capacity.
+2026-12-04T03:44:49.474152Z 0 [System] [MY-013172] [Server] Received SHUTDOWN from user <via user signal>. Shutting down mysqld (Version: 8.0.46-0ubuntu0.22.04.5).
+2026-12-04T03:44:50.565388Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.0.46-0ubuntu0.22.04.5)  (Ubuntu).
+2026-12-04T03:45:09.749013Z 0 [System] [MY-010116] [Server] /usr/sbin/mysqld (mysqld 8.0.46-0ubuntu0.22.04.5) starting as process 1235
+2026-12-04T03:45:09.775868Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-04T03:45:10.283333Z 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-04T03:45:10.609640Z 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-04T03:45:10.609687Z 0 [System] [MY-013602] [Server] Channel mysql_main configure
+
+== 数据 ==
+------------------------------------------------------------
+1.4G	/var/lib/mysql
+--- databases ---
+--- tables size ---
+
+== 安全配置 ==
+------------------------------------------------------------
+--- 监听 ---
+LISTEN 0      151        127.0.0.1:3306       0.0.0.0:*          
+LISTEN 0      70         127.0.0.1:33060      0.0.0.0:*          
+--- users ---
+--- 外部 root? ---
+
+== 资源占用 ==
+------------------------------------------------------------
+MainPID=1235
+MemoryCurrent=506900480
+TasksCurrent=38
+---
+   1235 422604 2440808 11.0 0.4
+
+== reboot 后服务状态 ==
+------------------------------------------------------------
+active
+active
+active
+active
+active
+---
+{"checks":[{"name":"postgres","required":true,"status":"ok","latencyMs":0},{"name":"redis","required":false,"status":"ok","latencyMs":1}],"status":"ok"}
+
+=== MYSQL AUDIT DONE ===

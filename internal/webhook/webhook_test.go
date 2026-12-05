@@ -1,0 +1,112 @@
+package webhook
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func newTestVerifier(t *testing.T) *Verifier {
+	t.Helper()
+	v, err := NewVerifier([]byte("0123456789abcdef0123456789abcdef"), 5*time.Minute)
+	if err != nil {
+		t.Fatalf("构造校验器失败: %v", err)
+	}
+	return v
+}
+
+func signedHeader(v *Verifier, timestamp string, body []byte) http.Header {
+	h := http.Header{}
+	h.Set(HeaderEventID, "evt-1001")
+	h.Set(HeaderEventType, "payment.succeeded")
+	h.Set(HeaderEventVersion, "1")
+	h.Set(HeaderTimestamp, timestamp)
+	h.Set(HeaderNonce, "nonce-abcdefgh")
+	h.Set(HeaderSignature, v.Sign(timestamp, body))
+	return h
+}
+
+func TestVerifyAcceptsValidSignature(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001","amount":10}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+
+	meta, err := v.Verify(signedHeader(v, timestamp, body), body)
+	if err != nil {
+		t.Fatalf("合法签名应通过: %v", err)
+	}
+	if meta.EventID != "evt-1001" || meta.EventType != "payment.succeeded" || meta.EventVersion != 1 {
+		t.Fatalf("元数据不匹配: %+v", meta)
+	}
+}
+
+func TestVerifyRejectsTamperedBody(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	header := signedHeader(v, timestamp, body)
+
+	if _, err := v.Verify(header, []byte(`{"id":"evt-1002"}`)); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("篡改请求体应返回签名错误, got %v", err)
+	}
+}
+
+func TestVerifyRejectsStaleTimestamp(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Add(-10*time.Minute).Unix(), 10)
+
+	if _, err := v.Verify(signedHeader(v, timestamp, body), body); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("过期时间戳应被拒绝, got %v", err)
+	}
+}
+
+func TestVerifyRejectsUnsupportedVersion(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	header := signedHeader(v, timestamp, body)
+	header.Set(HeaderEventVersion, "2")
+
+	if _, err := v.Verify(header, body); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("不受支持版本应被拒绝, got %v", err)
+	}
+}
+
+func TestVerifyRejectsMalformedHeaders(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+
+	cases := []struct {
+		name   string
+		mutate func(http.Header)
+	}{
+		{"缺少事件标识", func(h http.Header) { h.Del(HeaderEventID) }},
+		{"事件类型含空格", func(h http.Header) { h.Set(HeaderEventType, "payment failed") }},
+		{"缺少 nonce", func(h http.Header) { h.Del(HeaderNonce) }},
+		{"缺少时间戳", func(h http.Header) { h.Del(HeaderTimestamp) }},
+		{"签名缺少前缀", func(h http.Header) { h.Set(HeaderSignature, "not-a-signature") }},
+		{"签名长度非法", func(h http.Header) { h.Set(HeaderSignature, "sha256=abcd") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			header := signedHeader(v, timestamp, body)
+			tc.mutate(header)
+			if _, err := v.Verify(header, body); !errors.Is(err, ErrInvalidRequest) {
+				t.Fatalf("期望 ErrInvalidRequest, got %v", err)
+			}
+		})
+	}
+}
+
+func TestNewVerifierRejectsWeakSecretAndWindow(t *testing.T) {
+	if _, err := NewVerifier([]byte("short"), time.Minute); err == nil {
+		t.Fatal("过短密钥应被拒绝")
+	}
+	if _, err := NewVerifier([]byte("0123456789abcdef"), 10*time.Second); err == nil {
+		t.Fatal("过小时间窗应被拒绝")
+	}
+}

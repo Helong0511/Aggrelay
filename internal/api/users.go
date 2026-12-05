@@ -1,0 +1,240 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logx"
+
+	"aggrelay/internal/audit"
+	"aggrelay/internal/auth"
+	"aggrelay/internal/httpx"
+	"aggrelay/internal/user"
+)
+
+const (
+	maxCreateUserBodyBytes = 4096
+	minPasswordRunes       = 8
+	// defaultUserListLimit 是用户列表未指定 limit 时的默认单页条数。
+	defaultUserListLimit = 50
+)
+
+// CreateUserStore 抽象用户写入。
+type CreateUserStore interface {
+	Create(ctx context.Context, u *user.User) error
+}
+
+// CreateUserHandler 由管理员在当前租户内创建用户。
+type CreateUserHandler struct {
+	store CreateUserStore
+	audit audit.Recorder
+}
+
+// NewCreateUserHandler 构造用户创建处理器。recorder 为空时不写审计。
+func NewCreateUserHandler(store CreateUserStore, recorder audit.Recorder) (*CreateUserHandler, error) {
+	if store == nil {
+		return nil, errors.New("创建用户处理器依赖不能为空")
+	}
+	return &CreateUserHandler{store: store, audit: recorder}, nil
+}
+
+type createUserRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type createUserResponse struct {
+	TenantID string `json:"tenant_id"`
+	UserID   string `json:"user_id"`
+	Username string `json:"username"`
+	Status   string `json:"status"`
+}
+
+// Create 在认证声明的租户内创建 active 用户，不接受客户端传入租户标识。
+func (h *CreateUserHandler) Create(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok || claims == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxCreateUserBodyBytes)
+	var req createUserRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
+		return
+	}
+
+	username, ok := user.NormalizeUsername(req.Username)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"用户名必须为 3..128 字节，且仅含小写字母、数字、点、下划线或连字符")
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < minPasswordRunes || len(req.Password) > maxPasswordLength {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"密码至少 8 个字符且不超过 1024 字节")
+		return
+	}
+
+	hash, err := auth.HashPassword(req.Password)
+	if err != nil {
+		logx.WithContext(r.Context()).Errorf("创建用户时生成密码哈希失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+
+	u := &user.User{
+		ID:           uuid.NewString(),
+		TenantID:     claims.TenantID,
+		Username:     username,
+		PasswordHash: hash,
+		Status:       user.StatusActive,
+	}
+	if err := h.store.Create(r.Context(), u); err != nil {
+		if errors.Is(err, user.ErrConflict) {
+			logx.WithContext(r.Context()).Infof("创建用户冲突: tenant=%s username=%s", claims.TenantID, username)
+			h.record(r, claims.TenantID, claims.UserID, audit.ResultFailure, "username_exists")
+			writeError(w, http.StatusConflict, "username_exists", "用户名已存在")
+			return
+		}
+		logx.WithContext(r.Context()).Errorf("创建用户失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+
+	h.record(r, claims.TenantID, claims.UserID, audit.ResultSuccess, "created_user:"+u.ID)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, createUserResponse{
+		TenantID: u.TenantID,
+		UserID:   u.ID,
+		Username: u.Username,
+		Status:   u.Status,
+	})
+}
+
+// record 同步写审计；失败只记运行日志，不影响用户创建响应。
+func (h *CreateUserHandler) record(r *http.Request, tenantID, userID, result, reason string) {
+	if h.audit == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	event := audit.Event{
+		TenantID:  tenantID,
+		UserID:    userID,
+		Action:    audit.ActionUserCreate,
+		Resource:  audit.ResourceUser,
+		Result:    result,
+		Reason:    reason,
+		ClientIP:  clientIP(r),
+		UserAgent: r.UserAgent(),
+		RequestID: httpx.RequestIDFromContext(r.Context()),
+	}
+	if err := h.audit.Record(ctx, event); err != nil {
+		logx.WithContext(r.Context()).Errorf("写入审计日志失败: %v", err)
+	}
+}
+
+// UserListStore 抽象租户用户列表查询。
+type UserListStore interface {
+	ListByTenant(ctx context.Context, tenantID string, opts user.ListOptions) ([]user.Summary, error)
+}
+
+// UserListHandler 返回当前租户的用户摘要。
+type UserListHandler struct {
+	store UserListStore
+}
+
+// NewUserListHandler 构造用户列表处理器。
+func NewUserListHandler(store UserListStore) (*UserListHandler, error) {
+	if store == nil {
+		return nil, errors.New("用户列表处理器依赖不能为空")
+	}
+	return &UserListHandler{store: store}, nil
+}
+
+type userView struct {
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+}
+
+type userListResponse struct {
+	Items      []userView `json:"items"`
+	Limit      int        `json:"limit"`
+	NextCursor string     `json:"next_cursor"`
+}
+
+// List 返回当前租户用户列表，租户只取令牌声明。
+// 支持 limit、q 用户名子串过滤与键集游标 cursor，默认 limit=50、上限 500。
+func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok || claims == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
+		return
+	}
+	query := r.URL.Query()
+	limit := defaultUserListLimit
+	if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > user.MaxListLimit {
+			writeError(w, http.StatusBadRequest, "invalid_request", "limit 取值不合法")
+			return
+		}
+		limit = parsed
+	}
+	q := strings.TrimSpace(query.Get("q"))
+	if len(q) > user.MaxUsernameLength || !utf8.ValidString(q) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "用户名过滤必须为不超过 128 字节的合法 UTF-8")
+		return
+	}
+	after, afterID, err := decodeListCursor(strings.TrimSpace(query.Get("cursor")))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "cursor 必须为合法分页游标")
+		return
+	}
+
+	items, err := h.store.ListByTenant(r.Context(), claims.TenantID, user.ListOptions{
+		Limit:    limit,
+		Username: q,
+		After:    after,
+		AfterID:  afterID,
+	})
+	if err != nil {
+		if errors.Is(err, user.ErrInvalidArgument) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "用户列表查询参数不合法")
+			return
+		}
+		logx.WithContext(r.Context()).Errorf("查询用户列表失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	views := make([]userView, 0, len(items))
+	for _, item := range items {
+		views = append(views, userView{
+			ID:        item.ID,
+			Username:  item.Username,
+			Status:    item.Status,
+			CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	nextCursor := ""
+	if hasMore && len(items) > 0 {
+		nextCursor = encodeListCursor(items[len(items)-1].CreatedAt, items[len(items)-1].ID)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, userListResponse{Items: views, Limit: limit, NextCursor: nextCursor})
+}

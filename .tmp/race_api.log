@@ -1,0 +1,7 @@
+﻿go : go: -race requires cgo; enable cgo by setting CGO_ENABLED=1
+At line:15 char:1801
++ ... pgrep\bin'; go test -race ./internal/api/ > .tmp\race_api.log 2>&1; G ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (go: -race requi...g CGO_ENABLED=1:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

@@ -1,0 +1,41 @@
+[databases]
+; 不填写密码；应用账号、迁移账号和运维账号分离。
+aggrelay = host=127.0.0.1 port=5432 dbname=aggrelay user=aggrelay_app
+
+[pgbouncer]
+listen_addr = 127.0.0.1
+listen_port = 6432
+unix_socket_dir = /run/pgbouncer
+pidfile = /run/pgbouncer/pgbouncer.pid
+logfile = /var/log/pgbouncer/pgbouncer.log
+
+pool_mode = transaction
+max_client_conn = 800
+default_pool_size = 20
+max_db_connections = 50
+max_db_client_connections = 800
+max_user_connections = 50
+max_user_client_connections = 800
+reserve_pool_size = 5
+reserve_pool_timeout = 3
+query_wait_timeout = 10
+idle_transaction_timeout = 30
+server_idle_timeout = 300
+server_lifetime = 1800
+client_idle_timeout = 3600
+server_connect_timeout = 5
+server_login_retry = 1
+
+; 初始关闭协议级语句跟踪，GORM PrepareStmt 同步保持关闭。
+max_prepared_statements = 0
+ignore_startup_parameters = extra_float_digits
+
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+admin_users = aggrelay_pgbouncer_admin
+stats_users = aggrelay_pgbouncer_stats
+
+stats_period = 60
+log_connections = 0
+log_disconnections = 0
+log_pooler_errors = 1

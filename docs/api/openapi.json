@@ -1,0 +1,3959 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Aggrelay API",
+    "version": "0.14.0",
+    "description": "阶段 5 当前已实现接口的 OpenAPI 契约。服务仅监听回环地址；受保护接口使用 Bearer JWT，租户只取令牌声明，不接受请求体传入的租户参数；写接口要求 Idempotency-Key。所有 /api/v1 接口叠加进程级并发上限，额度耗尽时返回 503 server_busy 与 Retry-After。文件上传为流式处理：原始请求体即文件内容，边落盘边计算 SHA-256，单次上限由 FileStorage.MaxUploadBytes（默认 100MiB）决定；启动校验强制 HTTP MaxBytes 不小于该值。秒传查询仅在同一租户同一上传者范围内按内容摘要复用，跨用户去重未开放。文件下载支持基于 HTTP Range 的断点续传（单区间与多区间由标准库处理），命中返回 206 与 Content-Range，范围非法返回 416。大文件支持分片上传与断点续传：会话状态以 PostgreSQL 为权威，分片按编号落盘，合并全程流式、单次缓冲有界；过期会话由后台任务清理。任务中心提供下达、回执提交、验收、驳回与取消：状态机为 pending -> submitted -> accepted/rejected，rejected 可重新提交，pending/submitted 可取消；状态迁移在事务内对任务行加锁并按版本号校验，仅任务负责人可提交回执、仅创建人可验收/驳回/取消。本契约由 tests/gates/openapi.test.mjs 与应用注册路由、Go 源码错误码做静态一致性校验，尚未执行完整 OpenAPI Schema 校验或代码生成。",
+    "x-status": "未验证可部署：已在本机隔离的临时 PostgreSQL 15.17 与 Redis 7.4.11 上完成真实进程端到端联调，但目标 PostgreSQL 16/PgBouncer/Redis 7.4.12 与真实 Ubuntu 均未验证"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "本机回环，端口由 configs/aggrelay-api.yaml 决定"
+    }
+  ],
+  "tags": [
+    {
+      "name": "系统",
+      "description": "存活、就绪与指标"
+    },
+    {
+      "name": "认证",
+      "description": "登录与当前身份"
+    },
+    {
+      "name": "用户",
+      "description": "租户内用户管理"
+    },
+    {
+      "name": "授权",
+      "description": "角色绑定与权限授予"
+    },
+    {
+      "name": "文件",
+      "description": "租户内文件上传、列表、下载、秒传、逻辑删除与分片上传"
+    },
+    {
+      "name": "任务",
+      "description": "租户内任务下达、回执提交、验收、驳回与取消"
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getHealthz",
+        "summary": "进程存活检查",
+        "description": "不检查外部依赖。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "进程存活",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getReadyz",
+        "summary": "依赖就绪检查",
+        "description": "PostgreSQL 为必需依赖，失败返回 503；Redis 为可选依赖，失败仅标记 degraded。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "依赖就绪或仅可选依赖降级",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "必需依赖不可用",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getMetrics",
+        "summary": "Prometheus 指标",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Prometheus 文本指标",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "认证"
+        ],
+        "operationId": "login",
+        "summary": "租户内用户名密码登录",
+        "description": "请求体上限 4096 字节。用户不存在、密码错误或用户非 active 统一返回 401 invalid_credentials，避免用户枚举。该接口叠加登录限流，超限返回 429。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedCredentials"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_credentials",
+          "too_many_requests",
+          "rate_limiter_unavailable",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "认证"
+        ],
+        "operationId": "getMe",
+        "summary": "返回当前令牌的租户与用户标识",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前身份",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "unauthorized",
+          "server_busy"
+        ]
+      }
+    },
+    "/api/v1/users": {
+      "post": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "createUser",
+        "summary": "在当前租户内创建用户",
+        "description": "需要 Bearer 认证与 users 创建权限；租户只取令牌声明。用户名会去空白并转小写，只允许 ASCII 小写字母、数字、点、下划线、连字符。请求体上限 4096 字节，并受幂等中间件 1 MiB 上限约束。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateUserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "username_exists",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/authz/roles": {
+      "post": {
+        "tags": [
+          "授权"
+        ],
+        "operationId": "grantRole",
+        "summary": "在当前租户内为用户绑定角色",
+        "description": "需要 Bearer 认证与角色绑定权限；成功返回 204。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleBindingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      },
+      "delete": {
+        "tags": [
+          "授权"
+        ],
+        "operationId": "revokeRole",
+        "summary": "在当前租户内解除用户的角色绑定",
+        "description": "需要 Bearer 认证与角色解绑权限；成功返回 204。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleBindingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/authz/permissions": {
+      "post": {
+        "tags": [
+          "授权"
+        ],
+        "operationId": "grantPermission",
+        "summary": "在当前租户内为角色授予对象与动作",
+        "description": "需要 Bearer 认证与权限授予权限；成功返回 204。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      },
+      "delete": {
+        "tags": [
+          "授权"
+        ],
+        "operationId": "revokePermission",
+        "summary": "在当前租户内撤销角色对对象与动作的授权",
+        "description": "需要 Bearer 认证与权限撤销权限；成功返回 204。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files": {
+      "post": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "uploadFile",
+        "summary": "流式上传文件",
+        "description": "需要 Bearer 认证与文件上传权限；原始请求体即文件内容（非 multipart），服务端边流式落盘边计算 SHA-256，不整体载入内存。元数据经请求头传递：X-File-Name 为 1～255 字节的合法 UTF-8 展示名（拒绝 CR/LF 与控制字符），Content-Type 缺省 application/octet-stream 且不超过 128 字节。必须携带 Idempotency-Key，内容 SHA-256 作为请求摘要：同键不同内容返回 409 idempotency_key_reused，同键同内容处理中返回 409 idempotency_in_progress，完成后重放首次响应。正式对象键由服务端按 tenant_id/年月/uuid 生成，绝不使用客户端文件名；文件名仅作展示。单次上传上限由 FileStorage.MaxUploadBytes 决定，启动校验强制 HTTP MaxBytes 不小于该值，超限返回 413 file_size_too_large；请求不进入幂等中间件的 1 MiB 缓冲。成功写入 file.upload 审计。上传完成后可用响应中的 sha256 调用秒传查询接口。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "X-File-Name",
+            "in": "header",
+            "required": true,
+            "description": "展示文件名，1～255 字节的合法 UTF-8，不含 CR/LF 与控制字符；仅作展示，不参与对象键拼接。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "Content-Type",
+            "in": "header",
+            "required": false,
+            "description": "文件内容类型，缺省 application/octet-stream，最长 128 字节。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "default": "application/octet-stream"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "原始文件字节流，服务端流式消费。",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "上传成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_file_name",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "file_size_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      },
+      "get": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "listFiles",
+        "summary": "分页列出当前租户内的文件",
+        "description": "需要 Bearer 认证与文件读取权限；只按令牌声明租户返回 active 文件元数据，SQL 强制 tenant_id 过滤，跨租户文件不可见。按创建时间倒序、文件标识倒序稳定排序。limit 缺省 50、范围 1～100；采用键集游标分页：首页不带 cursor，响应 next_cursor 非空时以其续读下一页，next_cursor 为空表示已到末页；file_name 为可选的大小写不敏感字面子串过滤（1～255 字节合法 UTF-8，无控制字符）。参数非法返回 400 invalid_request。响应只含元数据，不读取对象内容，因此不写审计，也不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "单页条数，缺省 50。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "键集分页游标，取上一页响应中的 next_cursor；不透明字符串，留空表示首页。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_name",
+            "in": "query",
+            "required": false,
+            "description": "文件名过滤，大小写不敏感的字面子串匹配，1～255 字节合法 UTF-8，不含控制字符。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前租户的文件元数据分页",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/{id}": {
+      "get": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "downloadFile",
+        "summary": "下载当前租户内的文件（支持 Range 断点续传）",
+        "description": "需要 Bearer 认证与文件下载权限；按令牌声明租户与路径中的文件标识查询元数据，SQL 强制携带 tenant_id 过滤，跨租户访问与不存在的文件统一返回 404 file_not_found，避免存在性探测。响应为原始字节流，Content-Type 来自上传时记录的值，Content-Disposition 使用 RFC 5987 filename* 编码且过滤 CR/LF。支持 HTTP Range 断点续传：携带合法 Range 时返回 206 与 Content-Range，范围不可满足返回 416 并回显 Content-Range: bytes */<size>，未携带 Range 时返回 200 全量内容，所有成功响应声明 Accept-Ranges: bytes。200/206 成功输出写入 file.download 审计，416 不写审计；下载为只读操作，不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/RangeHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件全量字节流",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Accept-Ranges": {
+                "description": "固定为 bytes，表示支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "bytes"
+                  ]
+                }
+              },
+              "Content-Disposition": {
+                "description": "attachment; filename*=UTF-8''<RFC5987 编码文件名>。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "请求的字节范围，响应头 Content-Range 形如 bytes <start>-<end>/<size>",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Accept-Ranges": {
+                "description": "固定为 bytes，表示支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "bytes"
+                  ]
+                }
+              },
+              "Content-Range": {
+                "description": "本次返回的字节区间与对象总长度。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "description": "attachment; filename*=UTF-8''<RFC5987 编码文件名>。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "416": {
+            "description": "请求的字节范围不可满足，响应头 Content-Range 回显对象总长度 bytes */<size>，不写下载审计",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Content-Range": {
+                "description": "对象总长度，形如 bytes */<size>。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "unauthorized",
+          "forbidden",
+          "file_not_found",
+          "server_busy",
+          "internal_error"
+        ]
+      },
+      "delete": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "deleteFile",
+        "summary": "逻辑删除当前租户内的文件",
+        "description": "需要 Bearer 认证与文件删除权限，并携带 Idempotency-Key。按令牌声明租户与路径中的文件标识逻辑删除（status 置为 deleted），SQL 强制 tenant_id 过滤；跨租户、不存在与已删除统一返回 404 file_not_found，避免存在性探测。元数据不可见后尽力清理磁盘对象，对象清理失败只记运行日志、不改变响应。成功返回 204 无响应体并写 file.delete 审计；同键同内容重放首次响应，同键不同内容 409 idempotency_key_reused。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "文件已逻辑删除，无响应体",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "file_not_found",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/{id}/restore": {
+      "post": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "restoreFile",
+        "summary": "撤销当前租户内文件的逻辑删除",
+        "description": "需要 Bearer 认证与文件写入权限，并携带 Idempotency-Key。按令牌声明租户与路径中的文件标识把 deleted 状态恢复为 active；SQL 强制 tenant_id 与 status='deleted' 过滤。恢复前先确认磁盘对象仍存在，若已被保留期清理则返回 409 file_object_missing，避免出现可见但无法下载的文件。跨租户、不存在、非法标识与非 deleted 状态统一返回 404 file_not_found；已 active 再次恢复按幂等成功返回 204 且不重复写审计。成功返回 204 无响应体并写 file.restore 审计；同键同内容重放首次响应，同键不同内容 409 idempotency_key_reused。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "文件已恢复为 active 或本就处于 active，无响应体",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "file_not_found",
+          "file_object_missing",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/by-hash/{sha256}": {
+      "get": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "lookupFileByHash",
+        "summary": "按内容摘要查询可复用文件（秒传）",
+        "description": "需要 Bearer 认证与文件下载权限。按令牌声明租户与上传者、路径中的内容摘要查询最新一条 active 文件元数据，SQL 强制 tenant_id 与 uploader_user_id 过滤：仅同租户且同上传者创建的相同内容可复用，跨用户去重未开放，跨用户或不存在统一返回 404 file_hash_not_found，避免存在性探测。摘要去空白并转小写后校验，必须为 64 位十六进制，非法返回 400 invalid_file_hash。响应只返回元数据，不读取对象内容，因此不写审计，也不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileSHA256"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "命中的文件元数据",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_file_hash",
+          "unauthorized",
+          "forbidden",
+          "file_hash_not_found",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/uploads": {
+      "post": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "createUploadSession",
+        "summary": "创建分片上传会话",
+        "description": "需要 Bearer 认证与文件写入权限，并携带 Idempotency-Key。请求体为 JSON，租户与上传者只取令牌声明。file_name 为 1～255 字节的合法 UTF-8 展示名，拒绝 CR/LF 与控制字符；size_bytes 必须为正数且不超过 FileStorage.MaxUploadBytes，超限返回 413 file_size_too_large。chunk_size 缺省取 FileStorage.ChunkSizeBytes（默认 8MiB）；显式指定时必须在 1MiB～64MiB 之间且不得大于 size_bytes，缺省分片大于文件时按文件大小钳制，避免空分片。分片数必须为 1～1024，否则返回 400 invalid_upload_request。可选 sha256 为期望的完整内容摘要，服务端去空白转小写后校验，必须为 64 位十六进制。会话状态权威存于 PostgreSQL 的 upload_sessions 表，默认有效期 24 小时（配置范围 1～168 小时），过期后读写返回 410 upload_expired。创建成功返回 201 与分片参数，并写入 file.upload.create 审计；同键同内容重放首次响应，同键不同内容 409 idempotency_key_reused。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "会话创建参数，JSON 请求体上限 4KB，拒绝未知字段。",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "上传会话已创建",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_upload_request",
+          "invalid_file_name",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "file_size_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/uploads/{upload_id}": {
+      "get": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "getUploadSession",
+        "summary": "查询分片上传会话状态（断点续传）",
+        "description": "需要 Bearer 认证与文件读取权限。按令牌声明租户与上传者、路径中的会话标识查询状态与已上传分片编号，SQL 强制 tenant_id 与 uploader_user_id 过滤；跨租户、跨用户、非法标识与不存在统一返回 404 upload_not_found，避免存在性探测。返回前逐个用 HeadObject 校验分片对象是否仍在磁盘：记录存在而对象缺失的编号不返回并尽力清理对应记录，客户端据此补传。uploading 与 merging 状态超过有效期返回 410 upload_expired。只读查询不写审计，也不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UploadId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话状态与已上传分片编号",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "unauthorized",
+          "forbidden",
+          "upload_not_found",
+          "upload_expired",
+          "server_busy",
+          "internal_error"
+        ]
+      },
+      "delete": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "cancelUploadSession",
+        "summary": "取消分片上传会话",
+        "description": "需要 Bearer 认证与文件删除权限，并携带 Idempotency-Key。仅 uploading 状态可取消，status 置为 canceled 后尽力删除 root/<tenant>/chunks/<upload_id> 下的分片对象；对象清理失败只记运行日志。已取消再次取消按幂等成功返回 204 且不重复写审计；merging、completed 等状态返回 409 upload_state_conflict。跨租户、跨用户、非法标识与不存在统一返回 404 upload_not_found；过期返回 410 upload_expired。成功返回 204 无响应体并写 file.upload.cancel 审计；同键同内容重放首次响应，同键不同内容 409 idempotency_key_reused。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UploadId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "会话已取消或本就处于 canceled，无响应体",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "upload_not_found",
+          "upload_expired",
+          "upload_state_conflict",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/uploads/{upload_id}/parts/{index}": {
+      "put": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "uploadFilePart",
+        "summary": "上传单个分片",
+        "description": "需要 Bearer 认证与文件上传权限，并携带 Idempotency-Key。请求体为分片原始字节流，长度必须等于会话声明的分片大小（仅最后一片可小于 chunk_size），否则返回 400 upload_size_mismatch；超过预期大小返回 413 file_size_too_large。服务端先把分片流式写入 staging 临时对象并同步计算 SHA-256，再登记 upload_parts 并把对象改名为 root/<tenant>/chunks/<upload_id>/<index>，全程不整体载入内存。分片 PUT 因请求体可达 64MiB，不复用中间件 1MiB 缓冲，而是在处理器内基于同一幂等存储集成，请求摘要取分片内容 SHA-256：同键同内容重放首次响应，同键不同内容 409 idempotency_key_reused，处理中 409 idempotency_in_progress。可选 X-Chunk-SHA256 请求头声明分片摘要，不一致返回 400 invalid_chunk_hash。同一分片编号已存在相同内容按幂等成功返回 204；已存在不同内容返回 409 chunk_conflict，绝不覆盖既有分片。会话状态必须为 uploading，否则 409 upload_state_conflict；分片编号超出 chunk_count 返回 400 invalid_upload_request；非法或不存在会话返回 404 upload_not_found，过期返回 410 upload_expired。成功首次上传返回 204 无响应体并写 file.upload.chunk 审计。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UploadId"
+          },
+          {
+            "$ref": "#/components/parameters/PartIndex"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ChunkSHA256"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "分片原始字节流，长度必须等于预期分片大小。",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "分片已保存或已存在相同内容，无响应体",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_upload_request",
+          "invalid_idempotency_key",
+          "invalid_chunk_hash",
+          "upload_size_mismatch",
+          "unauthorized",
+          "forbidden",
+          "upload_not_found",
+          "upload_expired",
+          "upload_state_conflict",
+          "chunk_conflict",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "file_size_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/files/uploads/{upload_id}/complete": {
+      "post": {
+        "tags": [
+          "文件"
+        ],
+        "operationId": "completeUploadSession",
+        "summary": "合并分片并完成上传",
+        "description": "需要 Bearer 认证与文件写入权限，并携带 Idempotency-Key。先校验分片数量、编号连续性与每片大小，缺失或大小不符返回 409 upload_incomplete；随后在事务内对会话行加锁并原子地从 uploading 转为 merging，避免多请求并发合并，状态不允许时返回 409 upload_state_conflict。合并按分片编号顺序读取对象并以有界缓冲流式写入 staging 临时对象，同步计算 SHA-256，再改名为服务端生成的正式对象键并写入文件元数据。合并后大小与声明不一致返回 409 upload_size_mismatch；会话声明了 sha256 且与实际摘要不一致返回 409 upload_checksum_mismatch；任一失败均把会话回退为 uploading 并清理临时对象。成功后标记会话 completed、尽力删除分片目录并写 file.upload 审计，返回 201 与文件元数据；已 completed 的会话再次 complete 返回 201 与既有元数据并携带 Idempotency-Replayed。非法或不存在会话返回 404 upload_not_found，过期返回 410 upload_expired；同键同内容重放首次响应，同键不同内容 409 idempotency_key_reused。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UploadId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "分片合并完成，文件已可用",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "upload_not_found",
+          "upload_expired",
+          "upload_state_conflict",
+          "upload_incomplete",
+          "upload_size_mismatch",
+          "upload_checksum_mismatch",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/tasks": {
+      "post": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "createTask",
+        "summary": "在当前租户内下达任务",
+        "description": "需要 Bearer 认证与任务创建权限；租户与创建人只取令牌声明。标题为 1～200 字节的合法 UTF-8 且不含换行或控制字符，描述最长 4000 字节，assignee_user_id 必须为合法 UUID，due_at 可选且为 RFC3339 时间。新任务状态固定为 pending、版本为 1。成功写入 task.create 审计。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "任务创建成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      },
+      "get": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "listTasks",
+        "summary": "分页列出当前租户内的任务",
+        "description": "需要 Bearer 认证与任务读取权限；只按令牌声明租户返回任务，SQL 强制 tenant_id 过滤，跨租户任务不可见。按创建时间倒序、任务标识倒序稳定排序。limit 缺省 50、范围 1～100；采用键集游标分页：首页不带 cursor，响应 next_cursor 非空时以其续读下一页；status 可选，取值 pending/submitted/accepted/rejected/canceled。参数非法返回 400 invalid_request。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "单页条数，缺省 50。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "按任务状态精确过滤。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "submitted",
+                "accepted",
+                "rejected",
+                "canceled"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "键集分页游标，取上一页响应中的 next_cursor；不透明字符串，留空表示首页。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前租户的任务分页",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/tasks/{id}": {
+      "get": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "getTask",
+        "summary": "获取任务详情与回执",
+        "description": "需要 Bearer 认证与任务读取权限；按令牌声明租户与路径中的任务标识查询，SQL 强制 tenant_id 过滤。响应包含任务当前状态与全部回执（按提交时间正序，最多 100 条）。跨租户、非法标识与不存在的任务统一返回 404 task_not_found，避免存在性探测。只读操作不写审计、不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务详情与回执",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "unauthorized",
+          "forbidden",
+          "task_not_found",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/tasks/{id}/receipts": {
+      "post": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "submitTaskReceipt",
+        "summary": "任务负责人提交回执",
+        "description": "需要 Bearer 认证与任务写入权限；提交人取自令牌声明，必须等于任务负责人，否则返回 403 forbidden_actor。仅 pending 或 rejected 状态允许提交，成功后任务迁移为 submitted、版本自增并写入一条回执，返回 201。当前状态不允许提交返回 409 task_state_conflict。任务不存在或跨租户返回 404 task_not_found。状态迁移在事务内对任务行加锁，并发提交仅一个成功。成功写入 task.receipt.submit 审计。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitTaskReceiptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "回执提交成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskReceiptSubmitResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "forbidden_actor",
+          "task_not_found",
+          "task_state_conflict",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/tasks/{id}/accept": {
+      "post": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "acceptTask",
+        "summary": "任务创建人验收已提交的任务",
+        "description": "需要 Bearer 认证与任务写入权限；执行人取自令牌声明，必须等于任务创建人，否则返回 403 forbidden_actor。仅 submitted 状态允许验收，成功后迁移为 accepted、版本自增并返回 200。其他状态返回 409 task_state_conflict，任务不存在或跨租户返回 404 task_not_found。成功写入 task.accept 审计。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "验收成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "forbidden_actor",
+          "task_not_found",
+          "task_state_conflict",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/tasks/{id}/reject": {
+      "post": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "rejectTask",
+        "summary": "任务创建人驳回已提交的任务",
+        "description": "需要 Bearer 认证与任务写入权限；执行人必须等于任务创建人，否则返回 403 forbidden_actor。仅 submitted 状态允许驳回，成功后迁移为 rejected，任务负责人可重新提交回执并回到 submitted。其他状态返回 409 task_state_conflict，任务不存在或跨租户返回 404 task_not_found。成功写入 task.reject 审计。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "驳回成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "forbidden_actor",
+          "task_not_found",
+          "task_state_conflict",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/tasks/{id}/cancel": {
+      "post": {
+        "tags": [
+          "任务"
+        ],
+        "operationId": "cancelTask",
+        "summary": "任务创建人取消任务",
+        "description": "需要 Bearer 认证与任务写入权限；执行人必须等于任务创建人，否则返回 403 forbidden_actor。仅 pending 或 submitted 状态允许取消，成功后迁移为 canceled 并返回 200。其他状态返回 409 task_state_conflict，任务不存在或跨租户返回 404 task_not_found。成功写入 task.cancel 审计。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取消成功",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "forbidden_actor",
+          "task_not_found",
+          "task_state_conflict",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/webhooks/{tenant_id}/{provider}": {
+      "post": {
+        "tags": [
+          "事件"
+        ],
+        "operationId": "receiveWebhook",
+        "summary": "接收外部签名回调",
+        "description": "外部系统回调入口，不使用 Bearer 认证，改为校验 HMAC-SHA256 签名、时间戳窗口、Nonce、事件类型、事件版本与事件标识。签名内容为 \"<timestamp>.<原始请求体>\"，签名头格式为 sha256=<小写十六进制>。租户标识由路径显式提供。回调按 (tenant_id, provider, external_event_id) 唯一去重：首次接收在同一事务内写入入站记录与 Outbox 事件并返回 202；重复回调返回 200 duplicate 且不产生副作用。未配置回调签名密钥时返回 503 webhook_not_configured。请求体上限 64 KiB。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "description": "回调所属租户，必须为 UUID。",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "description": "回调来源系统标识，1～64 字节的小写字母、数字、点、下划线或连字符。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9._-]{1,64}$"
+            }
+          },
+          {
+            "name": "X-Webhook-Event-Id",
+            "in": "header",
+            "required": true,
+            "description": "外部事件标识，1～200 字节且不含控制字符。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "X-Webhook-Event-Type",
+            "in": "header",
+            "required": true,
+            "description": "事件类型，小写字母、数字、点、下划线或连字符。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9._-]{1,128}$"
+            }
+          },
+          {
+            "name": "X-Webhook-Event-Version",
+            "in": "header",
+            "required": true,
+            "description": "事件版本，当前仅支持 1。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "X-Webhook-Timestamp",
+            "in": "header",
+            "required": true,
+            "description": "Unix 秒时间戳，必须落在允许的时钟偏差窗口内。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Webhook-Nonce",
+            "in": "header",
+            "required": true,
+            "description": "一次性随机串，8～128 个可见 ASCII 字符。",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "X-Webhook-Signature",
+            "in": "header",
+            "required": true,
+            "description": "HMAC-SHA256 签名，格式为 sha256=<64 位小写十六进制>。",
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "外部事件原始 JSON，最大 64 KiB。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "回调已持久化并追加 Outbox 事件。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "event_id"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "accepted"
+                      ]
+                    },
+                    "event_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "重复回调，已按外部事件标识去重。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "event_id"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "duplicate"
+                      ]
+                    },
+                    "event_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_webhook_request",
+          "invalid_signature",
+          "unsupported_event_version",
+          "payload_too_large",
+          "webhook_not_configured",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "事件"
+        ],
+        "operationId": "listEvents",
+        "summary": "分页列出当前租户的 Outbox 事件",
+        "description": "需要 Bearer 认证与事件读取权限；只按令牌声明租户返回事件，SQL 强制 tenant_id 过滤。按创建时间倒序、事件标识倒序稳定排序，采用键集游标分页：首页不带 cursor，响应 next_cursor 非空时以其续读下一页。limit 缺省 50、范围 1～100；status 可选，取值 pending/delivering/delivered/failed/dead。响应不包含事件载荷，避免泄露业务明细。参数非法返回 400 invalid_request。只读操作不写审计、不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "单页条数，缺省 50。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "按事件状态精确过滤。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "delivering",
+                "delivered",
+                "failed",
+                "dead"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "键集分页游标，取上一页响应中的 next_cursor；不透明字符串，留空表示首页。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前租户的事件分页",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/events/{id}/retry": {
+      "post": {
+        "tags": [
+          "事件"
+        ],
+        "operationId": "retryEvent",
+        "summary": "人工重试死信或失败事件",
+        "description": "需要 Bearer 认证与事件写入权限；按令牌声明租户与路径中的事件标识操作，SQL 强制 tenant_id 过滤。仅 dead 或 failed 事件可重置为 pending，同时清零尝试次数与错误摘要。事件不存在、跨租户或非法标识统一返回 404 event_not_found；其他状态返回 409 event_not_retryable。成功写入 event.retry 审计。写操作要求 Idempotency-Key。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EventId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "事件已重置为待投递",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "event_not_found",
+          "event_not_retryable",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "通知"
+        ],
+        "operationId": "listNotifications",
+        "summary": "分页列出当前用户的通知",
+        "description": "需要 Bearer 认证与通知读取权限；仅按令牌声明的租户与用户返回通知，SQL 强制 tenant_id 与 user_id 过滤。按创建时间倒序、通知标识倒序稳定排序，采用键集游标分页：首页不带 cursor，响应 next_cursor 非空时以其续读下一页。limit 缺省 50、范围 1～100；status 可选，取值 unread/read。响应同时返回当前用户未读总数 unread_count，并设置 Cache-Control: no-store。参数非法返回 400 invalid_request。只读操作不写审计、不要求幂等键。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "单页条数，缺省 50。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "按通知状态精确过滤。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unread",
+                "read"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "键集分页游标，取上一页响应中的 next_cursor；不透明字符串，留空表示首页。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户的通知分页",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/notifications/{id}/read": {
+      "post": {
+        "tags": [
+          "通知"
+        ],
+        "operationId": "markNotificationRead",
+        "summary": "标记单条通知为已读",
+        "description": "需要 Bearer 认证与通知写入权限；按令牌声明的租户与用户及路径中的通知标识操作，SQL 强制 tenant_id 与 user_id 过滤。重复标记幂等成功。通知不存在、跨用户或非法标识统一返回 404 notification_not_found。成功写入 notification.read 审计，无响应体。写操作要求 Idempotency-Key。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NotificationId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "通知已标记为已读",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "notification_not_found",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "HS256 JWT，声明包含 tid（租户）与 uid（用户），sub 必须等于 uid。"
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "幂等键，8～128 字节，仅允许 ASCII 字母、数字与 - _ . :，作用域为 HTTP 方法 + 路径。",
+        "schema": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "RangeHeader": {
+        "name": "Range",
+        "in": "header",
+        "required": false,
+        "description": "请求的字节范围，例如 bytes=0-1023 或 bytes=1024-；命中返回 206 与 Content-Range，不可满足返回 416。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "FileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "上传成功响应返回的文件标识；非法值按文件不存在处理。",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "FileSHA256": {
+        "name": "sha256",
+        "in": "path",
+        "required": true,
+        "description": "文件内容的 SHA-256 十六进制摘要；服务端去空白并转小写后校验，必须为 64 位十六进制。",
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        }
+      },
+      "UploadId": {
+        "name": "upload_id",
+        "in": "path",
+        "required": true,
+        "description": "创建分片上传会话时返回的会话标识；非法值按会话不存在处理。",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "PartIndex": {
+        "name": "index",
+        "in": "path",
+        "required": true,
+        "description": "分片编号，从 0 开始，必须小于会话的 chunk_count。",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        }
+      },
+      "ChunkSHA256": {
+        "name": "X-Chunk-SHA256",
+        "in": "header",
+        "required": false,
+        "description": "客户端声明的分片内容 SHA-256 十六进制摘要，可为空；填写时必须与服务端计算结果一致，否则返回 400 invalid_chunk_hash。",
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        }
+      },
+      "TaskId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "创建任务响应返回的任务标识；非法值按任务不存在处理。",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "EventId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "事件标识；非法值或跨租户按事件不存在处理。",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "NotificationId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "通知标识；非法值、跨租户或跨用户按通知不存在处理。",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "headers": {
+      "X-Request-Id": {
+        "description": "服务端复用合法请求 ID 或生成新值；合法字符为 ASCII 字母、数字、- 与 _，最长 64 字节。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Cache-Control": {
+        "description": "响应禁止缓存。",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "no-store"
+          ]
+        }
+      },
+      "Idempotency-Replayed": {
+        "description": "存在时表示响应来自幂等记录重放。",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "稳定错误码，供客户端分支判断。"
+          },
+          "message": {
+            "type": "string",
+            "description": "面向用户的中文消息，不包含内部细节。"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        }
+      },
+      "ReadyResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unavailable"
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            }
+          }
+        }
+      },
+      "CheckResult": {
+        "type": "object",
+        "required": [
+          "name",
+          "required",
+          "status",
+          "latencyMs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "依赖名称，例如 postgres、redis。"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "失败是否阻断就绪。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded",
+              "error"
+            ]
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "string",
+            "description": "失败时的错误摘要。"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "username",
+          "password"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "按字节限制不超过 128 字节。"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "writeOnly": true,
+            "description": "按字节限制不超过 1024 字节。"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "token_type",
+          "expires_in"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "JWT 访问令牌。"
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "有效期秒数，范围 1 分钟～24 小时。"
+          }
+        }
+      },
+      "MeResponse": {
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "user_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "令牌过期时间（UTC RFC3339）。"
+          }
+        }
+      },
+      "CreateUserRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[a-z0-9._-]+$",
+            "description": "服务端先去空白并转小写，再按 3～128 字节与字符集校验。"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 1024,
+            "writeOnly": true,
+            "description": "至少 8 个字符，且不超过 1024 字节。"
+          }
+        }
+      },
+      "CreateUserResponse": {
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "user_id",
+          "username",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
+          }
+        }
+      },
+      "RoleBindingRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9._-]+$",
+            "description": "服务端去空白并转小写后校验。"
+          }
+        }
+      },
+      "PermissionRequest": {
+        "type": "object",
+        "required": [
+          "role",
+          "object",
+          "action"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9._-]+$"
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^/[!-~]*$",
+            "description": "必须以 / 开头，只允许可见 ASCII。"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "HTTP 动作等精确匹配值。"
+          }
+        }
+      },
+      "FileUploadResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "file_name",
+          "size_bytes",
+          "sha256",
+          "content_type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "文件标识，下载时用作路径参数。"
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "展示文件名，来自 X-File-Name 请求头。"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "实际落盘字节数。"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "流式上传时同步计算的内容摘要，十六进制小写。"
+          },
+          "content_type": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "FileListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "当前页文件元数据，按创建时间倒序；无数据时为空数组。",
+            "items": {
+              "$ref": "#/components/schemas/FileUploadResponse"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "实际生效的单页条数。"
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "下一页键集游标，空字符串表示已到末页；不透明，客户端不应解析其内容。"
+          }
+        }
+      },
+      "UploadCreateRequest": {
+        "type": "object",
+        "required": [
+          "file_name",
+          "size_bytes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "展示文件名，1～255 字节的合法 UTF-8，不含 CR/LF 与控制字符；仅作展示，不参与对象键拼接。"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "文件总字节数，不得超过 FileStorage.MaxUploadBytes。"
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 1048576,
+            "maximum": 67108864,
+            "description": "分片大小，单位字节，范围 1MiB～64MiB 且不得大于 size_bytes；缺省取配置值（默认 8MiB）。"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$",
+            "description": "期望的完整内容摘要，可选；服务端去空白并转小写后校验，合并完成时据此校验。"
+          },
+          "content_type": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "文件内容类型，缺省 application/octet-stream。"
+          }
+        }
+      },
+      "UploadCreateResponse": {
+        "type": "object",
+        "required": [
+          "upload_id",
+          "status",
+          "chunk_size",
+          "chunk_count",
+          "uploaded_parts",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "会话标识，后续分片与完成操作使用。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading"
+            ]
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "实际生效的分片大小。"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024,
+            "description": "分片总数。"
+          },
+          "uploaded_parts": {
+            "type": "array",
+            "description": "已上传分片编号，新建会话时为空数组。",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "会话过期时间（UTC RFC3339）。"
+          }
+        }
+      },
+      "UploadSessionResponse": {
+        "type": "object",
+        "required": [
+          "upload_id",
+          "status",
+          "file_name",
+          "content_type",
+          "size_bytes",
+          "chunk_size",
+          "chunk_count",
+          "uploaded_parts",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "merging",
+              "completed",
+              "canceled",
+              "expired"
+            ]
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "content_type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "chunk_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "创建会话时声明的期望摘要，未声明时省略。"
+          },
+          "uploaded_parts": {
+            "type": "array",
+            "description": "磁盘上确实存在且记录一致的分片编号；记录存在而对象缺失的编号不返回，客户端应补传。",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TaskView": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "title",
+          "description",
+          "assignee_user_id",
+          "creator_user_id",
+          "status",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "assignee_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "creator_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "submitted",
+              "accepted",
+              "rejected",
+              "canceled"
+            ]
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "可选截止时间，未设置时省略。"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "每次状态迁移自增，用于并发校验。"
+          }
+        }
+      },
+      "TaskListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "当前页任务，按创建时间倒序；无数据时为空数组。",
+            "items": {
+              "$ref": "#/components/schemas/TaskView"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "实际生效的单页条数。"
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "下一页键集游标，空字符串表示已到末页；不透明，客户端不应解析其内容。"
+          }
+        }
+      },
+      "TaskReceiptView": {
+        "type": "object",
+        "required": [
+          "id",
+          "task_id",
+          "submitter_user_id",
+          "content",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submitter_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TaskDetailResponse": {
+        "type": "object",
+        "required": [
+          "task",
+          "receipts"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/TaskView"
+          },
+          "receipts": {
+            "type": "array",
+            "description": "按提交时间正序排列，最多 100 条；无回执时为空数组。",
+            "items": {
+              "$ref": "#/components/schemas/TaskReceiptView"
+            }
+          }
+        }
+      },
+      "TaskReceiptSubmitResponse": {
+        "type": "object",
+        "required": [
+          "task",
+          "receipt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/TaskView"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/TaskReceiptView"
+          }
+        }
+      },
+      "CreateTaskRequest": {
+        "type": "object",
+        "required": [
+          "title",
+          "assignee_user_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "1～200 字节的合法 UTF-8，且不含换行或控制字符。"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "可选描述，允许换行，最长 4000 字节。"
+          },
+          "assignee_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "可选截止时间，RFC3339 格式。"
+          }
+        }
+      },
+      "SubmitTaskReceiptRequest": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "description": "1～4000 字节的合法 UTF-8 回执内容。"
+          }
+        }
+      },
+      "EventView": {
+        "type": "object",
+        "required": [
+          "id",
+          "event_type",
+          "event_version",
+          "source_system",
+          "source_event_id",
+          "aggregate_type",
+          "aggregate_id",
+          "status",
+          "attempts",
+          "available_at",
+          "occurred_at",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "稳定的事件类型，例如 task.created。"
+          },
+          "event_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source_system": {
+            "type": "string",
+            "description": "事件生产方标识。"
+          },
+          "source_event_id": {
+            "type": "string",
+            "description": "生产方内部稳定的事件标识。"
+          },
+          "aggregate_type": {
+            "type": "string",
+            "description": "聚合类型，例如 task 或 webhook。"
+          },
+          "aggregate_id": {
+            "type": "string",
+            "description": "聚合标识。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "delivering",
+              "delivered",
+              "failed",
+              "dead"
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "已尝试投递次数。"
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "下次可领取时间。"
+          },
+          "last_error": {
+            "type": "string",
+            "description": "最近一次失败摘要，不含敏感信息。"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "事件在业务侧发生的时间。"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "事件写入 Outbox 的时间。"
+          },
+          "delivered_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "投递成功时间，未成功时省略。"
+          }
+        }
+      },
+      "EventListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "当前页事件，按创建时间倒序；无数据时为空数组。",
+            "items": {
+              "$ref": "#/components/schemas/EventView"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "实际生效的单页条数。"
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "下一页游标；为空表示没有更多数据。"
+          }
+        }
+      },
+      "NotificationView": {
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "type",
+          "title",
+          "body",
+          "status",
+          "source_event_id",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "通知标识。"
+          },
+          "category": {
+            "type": "string",
+            "description": "通知类别，例如 task。"
+          },
+          "type": {
+            "type": "string",
+            "description": "触发通知的事件类型，例如 task.created。"
+          },
+          "title": {
+            "type": "string",
+            "description": "通知标题。"
+          },
+          "body": {
+            "type": "string",
+            "description": "通知正文。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unread",
+              "read"
+            ]
+          },
+          "source_event_id": {
+            "type": "string",
+            "description": "触发该通知的来源事件标识，用于幂等去重。"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "通知创建时间。"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "标记已读时间，未读时省略。"
+          }
+        }
+      },
+      "NotificationListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "next_cursor",
+          "unread_count"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "当前页通知，按创建时间倒序；无数据时为空数组。",
+            "items": {
+              "$ref": "#/components/schemas/NotificationView"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "实际生效的单页条数。"
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "下一页游标；为空表示没有更多数据。"
+          },
+          "unread_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "当前用户未读通知总数。"
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "请求参数非法或请求体不是合法 JSON。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "缺少令牌、令牌非法或认证声明缺失。",
+        "headers": {
+          "WWW-Authenticate": {
+            "description": "认证方案。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "Bearer"
+              ]
+            }
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UnauthorizedCredentials": {
+        "description": "凭据无效或用户不可用，统一返回 invalid_credentials。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "权限不足或默认拒绝。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "资源冲突、幂等键复用于不同请求，或相同幂等键请求处理中。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          },
+          "Retry-After": {
+            "description": "处理中冲突时建议的重试等待秒数。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "请求体超过大小上限：普通写接口受幂等中间件 1 MiB 约束返回 payload_too_large，文件上传受 FileStorage.MaxUploadBytes 与 HTTP MaxBytes 较小值约束返回 file_size_too_large。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "目标不存在、非法标识、跨租户或状态不可见，统一按不存在处理以避免存在性探测。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Gone": {
+        "description": "分片上传会话已过期，需要重新创建会话。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "登录请求被限流。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          },
+          "Retry-After": {
+            "description": "建议等待秒数，当前固定为 1。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "服务暂时不可用：并发额度已满时返回 server_busy，登录限流判定不可用时返回 rate_limiter_unavailable；go-zero 原生 CPU 降载或熔断触发时可能返回空响应体的 503，不属于上述错误码。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          },
+          "Retry-After": {
+            "description": "建议等待秒数，当前固定为 1。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "内部错误，响应不包含内部细节。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NoContent": {
+        "description": "授权变更成功，无响应体。",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/Cache-Control"
+          },
+          "Idempotency-Replayed": {
+            "$ref": "#/components/headers/Idempotency-Replayed"
+          }
+        }
+      }
+    }
+  }
+}

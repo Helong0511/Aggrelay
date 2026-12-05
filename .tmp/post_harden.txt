@@ -1,0 +1,117 @@
+﻿
+== 服务状态 (全) ==
+--------------------------------------------------
+high-level
+listed.
+low-level
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+running
+SUB
+whether
+---
+active
+active
+active
+active
+active
+inactive
+inactive
+inactive
+
+== 冗余服务 enabled? ==
+--------------------------------------------------
+masked
+disabled
+masked
+disabled
+
+== sysctl tune 生效 ==
+--------------------------------------------------
+vm.swappiness = 1
+vm.overcommit_memory = 1
+net.core.somaxconn = 4096
+net.ipv4.tcp_max_syn_backlog = 4096
+net.ipv4.tcp_tw_reuse = 1
+
+== nginx client_max_body ==
+--------------------------------------------------
+client_max_body_size 200m;
+    client_max_body_size 200m;
+
+== redis tune ==
+--------------------------------------------------
+NOAUTH Authentication required.
+
+NOAUTH Authentication required.
+
+NOAUTH Authentication required.
+
+NOAUTH Authentication required.
+
+== PG tune 生效 ==
+--------------------------------------------------
+effective_cache_size|2400 MB|8kB
+shared_buffers|768 MB|8kB
+wal_buffers|16 MB|8kB
+max_connections|100 bytes|
+work_mem|8192 bytes|kB
+---
+
+== apt 升级后 ==
+--------------------------------------------------
+7
+packages still upgradable
+
+== readyz smoke ==
+--------------------------------------------------
+{"checks":[{"name":"postgres","required":true,"status":"ok","latencyMs":0},{"name":"redis","required":false,"status":"ok","latencyMs":0}],"status":"ok"}
+
+== 登录 smoke ==
+--------------------------------------------------
+login=200
+
+== aggrelay 进程内存 ==
+--------------------------------------------------
+MainPID=347470
+MemoryCurrent=26066944
+
+== PG 进程内存 ==
+--------------------------------------------------
+PID=433029 MEM=54.1MB %MEM=1.4 CMD=/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main -c config_file=/etc/postgresql/16/main/postgresql.conf
+PID=433030 MEM=6.5MB %MEM=0.1 CMD=postgres: 16/main: checkpointer 
+PID=433031 MEM=8.8MB %MEM=0.2 CMD=postgres: 16/main: background writer 
+PID=433033 MEM=23.2MB %MEM=0.6 CMD=postgres: 16/main: walwriter 
+PID=433034 MEM=9.0MB %MEM=0.2 CMD=postgres: 16/main: autovacuum launcher 
+PID=433035 MEM=9.2MB %MEM=0.2 CMD=postgres: 16/main: logical replication launcher 
+PID=433062 MEM=21.2MB %MEM=0.5 CMD=postgres: 16/main: aggrelay_api aggrelay 127.0.0.1(59828) idle
+
+== MySQL 状态 (保留不杀) ==
+--------------------------------------------------
+active
+LISTEN 0      70         127.0.0.1:33060      0.0.0.0:*          
+LISTEN 0      151        127.0.0.1:3306       0.0.0.0:*
+
+=== POST-HARDEN AUDIT DONE ===

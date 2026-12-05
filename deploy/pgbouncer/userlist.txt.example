@@ -1,0 +1,4 @@
+; 仅示例。部署时分别生成独立 SCRAM-SHA-256 verifier，权限 0600，禁止提交真实值。
+"aggrelay_app" "REPLACE_WITH_SCRAM_SHA_256_VERIFIER"
+"aggrelay_pgbouncer_admin" "REPLACE_WITH_SCRAM_SHA_256_VERIFIER"
+"aggrelay_pgbouncer_stats" "REPLACE_WITH_SCRAM_SHA_256_VERIFIER"

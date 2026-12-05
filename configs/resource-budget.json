@@ -1,0 +1,144 @@
+{
+    "schemaVersion": 1,
+    "updatedAt": "2026-11-26",
+    "status": "design_validated_native_pending",
+    "target": {
+        "cpuCores": 4,
+        "memoryMiB": 8192,
+        "diskGB": 100,
+        "operatingSystem": "Ubuntu 24.04 LTS"
+    },
+    "hostReserveMiB": 1792,
+    "services": {
+        "postgresql": {
+            "memoryHighMiB": 2048,
+            "memoryMaxMiB": 2560,
+            "cpuWeight": 200,
+            "ioWeight": 200,
+            "tasksMax": 512,
+            "limitNoFile": 4096
+        },
+        "redis": {
+            "memoryHighMiB": 768,
+            "memoryMaxMiB": 1024,
+            "cpuWeight": 100,
+            "ioWeight": 100,
+            "tasksMax": 128,
+            "limitNoFile": 2048
+        },
+        "go": {
+            "memoryHighMiB": 1280,
+            "memoryMaxMiB": 1536,
+            "cpuWeight": 200,
+            "ioWeight": 100,
+            "tasksMax": 512,
+            "limitNoFile": 4096
+        },
+        "pgbouncer": {
+            "memoryHighMiB": 128,
+            "memoryMaxMiB": 192,
+            "cpuWeight": 100,
+            "ioWeight": 100,
+            "tasksMax": 128,
+            "limitNoFile": 4096
+        },
+        "nginx": {
+            "memoryHighMiB": 128,
+            "memoryMaxMiB": 192,
+            "cpuWeight": 100,
+            "ioWeight": 100,
+            "tasksMax": 128,
+            "limitNoFile": 8192
+        },
+        "observability": {
+            "memoryHighMiB": 256,
+            "memoryMaxMiB": 384,
+            "cpuWeight": 50,
+            "ioWeight": 50,
+            "tasksMax": 128,
+            "limitNoFile": 1024
+        },
+        "maintenance": {
+            "memoryHighMiB": 384,
+            "memoryMaxMiB": 512,
+            "cpuWeight": 20,
+            "ioWeight": 20,
+            "tasksMax": 64,
+            "limitNoFile": 1024
+        }
+    },
+    "postgresql": {
+        "maxConnections": 70,
+        "reservedConnections": 20,
+        "sharedBuffersMiB": 1024,
+        "effectiveCacheSizeMiB": 4096,
+        "workMemMiB": 2,
+        "maintenanceWorkMemMiB": 128,
+        "maintenanceWorkersForBudget": 2,
+        "memoryNodesPerQueryForBudget": 4,
+        "baseAndConnectionOverheadMiB": 384,
+        "maxWorkerProcesses": 4,
+        "maxParallelWorkers": 2,
+        "maxParallelWorkersPerGather": 1,
+        "statementTimeoutSeconds": 30,
+        "lockTimeoutSeconds": 5,
+        "idleInTransactionTimeoutSeconds": 30
+    },
+    "go": {
+        "goMemLimitMiB": 1024,
+        "goMaxProcs": 4,
+        "apiMaxOpenConns": 32,
+        "workerMaxOpenConns": 8,
+        "apiMaxIdleConns": 16,
+        "workerMaxIdleConns": 4,
+        "connMaxLifetimeSeconds": 1800,
+        "connMaxIdleTimeSeconds": 300
+    },
+    "pgbouncer": {
+        "poolMode": "transaction",
+        "maxClientConn": 800,
+        "defaultPoolSize": 20,
+        "maxDbConnections": 50,
+        "maxDbClientConnections": 800,
+        "maxUserConnections": 50,
+        "maxUserClientConnections": 800,
+        "reservePoolSize": 5,
+        "reservePoolTimeoutSeconds": 3,
+        "queryWaitTimeoutSeconds": 10,
+        "idleTransactionTimeoutSeconds": 30,
+        "serverIdleTimeoutSeconds": 300,
+        "serverLifetimeSeconds": 1800,
+        "clientIdleTimeoutSeconds": 3600,
+        "serverConnectTimeoutSeconds": 5,
+        "serverLoginRetrySeconds": 1,
+        "maxPreparedStatements": 0
+    },
+    "redis": {
+        "maxMemoryMiB": 512,
+        "maxMemoryPolicy": "allkeys-lru",
+        "maxClients": 128,
+        "maxMemoryClientsPercent": 10,
+        "rdbEnabled": false,
+        "aofEnabled": false
+    },
+    "concurrency": {
+        "httpMaxRequests": 128,
+        "databaseMaxConcurrent": 40,
+        "redisMaxConcurrent": 64,
+        "fileUploadMaxConcurrent": 4,
+        "fileDownloadMaxConcurrent": 8,
+        "eventDeliveryMaxConcurrent": 4,
+        "schedulerMaxConcurrent": 2,
+        "taskQueueCapacity": 256,
+        "eventQueueCapacity": 512
+    },
+    "diskGB": {
+        "systemAndPackages": 15,
+        "postgresqlData": 25,
+        "postgresqlWalAndTemp": 10,
+        "uploadsAndChunks": 15,
+        "localBackups": 10,
+        "logsAndMetrics": 5,
+        "unallocatedSafetyReserve": 20
+    }
+}

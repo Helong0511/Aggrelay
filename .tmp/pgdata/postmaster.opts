@@ -1,0 +1,1 @@
+D:/Program Files/PostgreSQL/15/bin/postgres.exe "-D" "E:/Aggrelay/.tmp/pgdata" "-p" "55442" "-h" "127.0.0.1"
