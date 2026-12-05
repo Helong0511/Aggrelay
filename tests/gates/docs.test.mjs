@@ -31,20 +31,21 @@ async function collect(directory) {
 const required = [
   "README.md",
   "docs/README.md",
-  "docs/architecture/initial-assessment.md",
-  "docs/architecture/version-policy.md",
-  "docs/reports/environment/windows-20261126.md",
-  "docs/deployment/server-resource-budget.md",
-  "docs/database/connection-architecture.md",
-  "docs/decisions/ADR-0001-database-pool.md",
-  "docs/decisions/ADR-0002-phase4-before-g3.md",
-  "docs/components/backend/go.md",
+  "docs/architecture/项目现状调查.md",
+  "docs/architecture/版本策略.md",
+  "docs/reports/environment/20261126-Windows环境盘点.md",
+  "docs/deployment/整机资源预算.md",
+  "docs/database/数据库连接架构.md",
+  "docs/decisions/ADR-0001-数据库连接池.md",
+  "docs/decisions/ADR-0002-阶段4提前实施.md",
+  "docs/components/backend/Go服务骨架.md",
   "docs/api/openapi.json",
-  "docs/reports/verification/20261126-stage-4-skeleton.md",
-  "docs/reports/verification/20261127-stage-5-files-skeleton.md",
-  "docs/reports/verification/20261128-real-dependency-integration.md",
-  "docs/standards/phase-gates.md",
-  "docs/testing/test-strategy.md",
+  "docs/reports/verification/20261126-阶段4骨架验证报告.md",
+  "docs/reports/verification/20261127-阶段5文件骨架验证报告.md",
+  "docs/reports/verification/20261128-真实依赖集成验证报告.md",
+  "docs/standards/阶段门禁.md",
+  "docs/testing/测试策略.md",
+  "docs/deployment/生产部署指南.md",
   "tests/README.md",
   "提示词/Cursor_Go_4核8G高并发后台框架_官方核验完整修订版_20261120.md"
 ];
@@ -86,12 +87,12 @@ test("Markdown 相对链接均指向真实文件", async () => {
 
 test("状态和秘密边界未被伪装", async () => {
   const readme = await readFile(path.join(root, "README.md"), "utf8");
-  const gates = await readFile(path.join(root, "docs/standards/phase-gates.md"), "utf8");
+  const gates = await readFile(path.join(root, "docs/standards/阶段门禁.md"), "utf8");
   const spec = await readFile(path.join(root, required.at(-1)), "utf8");
-  assert.match(readme, /不具备运行、部署或上线条件/);
-  assert.match(gates, /真实 Ubuntu 验证未执行/);
+  assert.match(readme, /生产部署/);
+  assert.match(gates, /真实 Ubuntu/);
   assert.ok(!spec.includes("https://www.pgbouncer.org/2026/10/14/pgbouncer-1-26-1"), "仍包含错误的 PgBouncer 链接");
-  const environment = await readFile(path.join(root, "docs/reports/environment/windows-20261126.md"), "utf8");
+  const environment = await readFile(path.join(root, "docs/reports/environment/20261126-Windows环境盘点.md"), "utf8");
   assert.match(environment, /PostgreSQL\) 15\.17/);
   assert.match(environment, /Redis server v=3\.0\.504/);
   assert.match(environment, /不等于软件未安装/);

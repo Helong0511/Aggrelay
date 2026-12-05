@@ -1,26 +1,29 @@
 # 文档索引
 
-更新时间：2026-11-26  
-适用环境：Windows 本机检查、Ubuntu 24.04 LTS 生产验证规划  
+更新时间：2026-12-05
+适用环境：Ubuntu 22.04.5 LTS 生产部署
 维护范围：Aggrelay 全部工程交付物
 
 ## 阅读顺序
 
-1. [项目现状调查](architecture/initial-assessment.md)
-2. [版本策略](architecture/version-policy.md)
-3. [Windows 环境盘点](reports/environment/windows-20261126.md)
-4. [整机资源预算](deployment/server-resource-budget.md)
-5. [数据库连接架构](database/connection-architecture.md)
-6. [数据库连接池 ADR](decisions/ADR-0001-database-pool.md)
-7. [阶段门禁](standards/phase-gates.md)
-8. [测试策略](testing/test-strategy.md)
-9. [阶段 3 配置模板说明](deployment/native-config-templates.md)
-10. [阶段 4 提前实施 ADR](decisions/ADR-0002-phase4-before-g3.md)
-11. [分片上传与断点续传 ADR](decisions/ADR-0003-chunked-upload.md)
-12. [Go 服务骨架](components/backend/go.md)
-13. [API 契约（OpenAPI 3.1）](api/openapi.json)
-14. [2026-11-26 阶段 1～3 验证报告](reports/verification/20261126-stage-1-3.md)
-15. [2026-11-26 阶段 4 骨架验证报告](reports/verification/20261126-stage-4-skeleton.md)
+1. [项目现状调查](architecture/项目现状调查.md)
+2. [版本策略](architecture/版本策略.md)
+3. [Windows 环境盘点](reports/environment/20261126-Windows环境盘点.md)
+4. [整机资源预算](deployment/整机资源预算.md)
+5. [数据库连接架构](database/数据库连接架构.md)
+6. [数据库连接池 ADR](decisions/ADR-0001-数据库连接池.md)
+7. [阶段门禁](standards/阶段门禁.md)
+8. [测试策略](testing/测试策略.md)
+9. [原生配置模板说明](deployment/原生配置模板说明.md)
+10. [生产部署指南](deployment/生产部署指南.md)
+11. [阶段 4 提前实施 ADR](decisions/ADR-0002-阶段4提前实施.md)
+12. [分片上传与断点续传 ADR](decisions/ADR-0003-分片上传与断点续传.md)
+13. [Go 服务骨架](components/backend/Go服务骨架.md)
+14. [API 契约（OpenAPI 3.1）](api/openapi.json)
+15. [2026-11-26 阶段 1～3 验证报告](reports/verification/20261126-阶段1-3验证报告.md)
+16. [2026-11-26 阶段 4 骨架验证报告](reports/verification/20261126-阶段4骨架验证报告.md)
+17. [2026-11-27 阶段 5 文件骨架验证报告](reports/verification/20261127-阶段5文件骨架验证报告.md)
+18. [2026-11-28 真实依赖集成验证报告](reports/verification/20261128-真实依赖集成验证报告.md)
 
 ## 状态约定
 
