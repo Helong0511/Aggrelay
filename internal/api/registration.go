@@ -31,10 +31,11 @@ const (
 	maxEmailBytes        = 254
 )
 
-// RegistrationUserStore 抽象注册与审批所需的用户查询。
+// RegistrationUserStore 抽象注册与审批所需的用户查询与补偿禁用。
 type RegistrationUserStore interface {
 	FindByUsername(ctx context.Context, tenantID, username string) (*user.User, error)
 	FindByID(ctx context.Context, tenantID, id string) (*user.User, error)
+	Disable(ctx context.Context, tenantID, id string) error
 }
 
 // RoleGranter 抽象审批通过后的角色绑定。
@@ -120,7 +121,8 @@ func (h *RegistrationHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if existing, err := h.users.FindByUsername(r.Context(), tenantID, username); err == nil && existing != nil {
-		writeError(w, http.StatusConflict, "username_exists", "用户名已被占用")
+		// 与待审冲突统一文案，避免公开接口枚举已占用用户名。
+		writeError(w, http.StatusConflict, "registration_unavailable", "暂时无法接受该注册申请")
 		return
 	} else if err != nil && !errors.Is(err, user.ErrNotFound) {
 		logx.WithContext(r.Context()).Errorf("注册查询用户失败: %v", err)
@@ -146,7 +148,7 @@ func (h *RegistrationHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.store.Create(r.Context(), request); err != nil {
 		if errors.Is(err, registration.ErrPendingExists) {
-			writeError(w, http.StatusConflict, "registration_pending", "该用户名已有待审核的注册申请")
+			writeError(w, http.StatusConflict, "registration_unavailable", "暂时无法接受该注册申请")
 			return
 		}
 		logx.WithContext(r.Context()).Errorf("创建注册申请失败: %v", err)
@@ -327,22 +329,27 @@ func (h *RegistrationHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	roleGranted := true
 	if h.roles != nil {
 		if err := h.roles.GrantRole(claims.TenantID, approved.ID, role); err != nil {
-			roleGranted = false
 			logx.WithContext(r.Context()).Errorf("审批后绑定角色失败: %v", err)
+			// 角色绑定失败时禁用刚创建的账号，避免出现 active 且无角色的可登录用户。
+			if disableErr := h.users.Disable(r.Context(), claims.TenantID, approved.ID); disableErr != nil {
+				logx.WithContext(r.Context()).Errorf("审批补偿禁用用户失败: user=%s err=%v", approved.ID, disableErr)
+			}
+			h.record(r, claims.TenantID, claims.UserID, audit.ActionRegistrationApprove,
+				audit.ResultFailure, "role_grant_failed:"+approved.Username)
+			writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+			return
 		}
 	}
 	h.record(r, claims.TenantID, claims.UserID, audit.ActionRegistrationApprove,
 		audit.ResultSuccess, "username:"+approved.Username+" role:"+role)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"user_id":      approved.ID,
-		"username":     approved.Username,
-		"status":       "active",
-		"role":         role,
-		"role_granted": roleGranted,
+		"user_id":  approved.ID,
+		"username": approved.Username,
+		"status":   "active",
+		"role":     role,
 	})
 }
 

@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+const (
+	testMethod = http.MethodPost
+	testPath   = "/api/v1/webhooks/11111111-1111-1111-1111-111111111111/stripe"
+)
+
 func newTestVerifier(t *testing.T) *Verifier {
 	t.Helper()
 	v, err := NewVerifier([]byte("0123456789abcdef0123456789abcdef"), 5*time.Minute)
@@ -24,7 +29,7 @@ func signedHeader(v *Verifier, timestamp string, body []byte) http.Header {
 	h.Set(HeaderEventVersion, "1")
 	h.Set(HeaderTimestamp, timestamp)
 	h.Set(HeaderNonce, "nonce-abcdefgh")
-	h.Set(HeaderSignature, v.Sign(timestamp, body))
+	h.Set(HeaderSignature, v.Sign(timestamp, testMethod, testPath, "evt-1001", "nonce-abcdefgh", body))
 	return h
 }
 
@@ -33,7 +38,7 @@ func TestVerifyAcceptsValidSignature(t *testing.T) {
 	body := []byte(`{"id":"evt-1001","amount":10}`)
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 
-	meta, err := v.Verify(signedHeader(v, timestamp, body), body)
+	meta, err := v.Verify(testMethod, testPath, signedHeader(v, timestamp, body), body)
 	if err != nil {
 		t.Fatalf("合法签名应通过: %v", err)
 	}
@@ -48,8 +53,24 @@ func TestVerifyRejectsTamperedBody(t *testing.T) {
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	header := signedHeader(v, timestamp, body)
 
-	if _, err := v.Verify(header, []byte(`{"id":"evt-1002"}`)); !errors.Is(err, ErrInvalidSignature) {
+	if _, err := v.Verify(testMethod, testPath, header, []byte(`{"id":"evt-1002"}`)); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("篡改请求体应返回签名错误, got %v", err)
+	}
+}
+
+func TestVerifyRejectsTamperedPathOrEventID(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	header := signedHeader(v, timestamp, body)
+
+	otherPath := "/api/v1/webhooks/22222222-2222-2222-2222-222222222222/stripe"
+	if _, err := v.Verify(testMethod, otherPath, header, body); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("改路径应返回签名错误, got %v", err)
+	}
+	header.Set(HeaderEventID, "evt-other")
+	if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("改事件标识应返回签名错误, got %v", err)
 	}
 }
 
@@ -58,7 +79,7 @@ func TestVerifyRejectsStaleTimestamp(t *testing.T) {
 	body := []byte(`{"id":"evt-1001"}`)
 	timestamp := strconv.FormatInt(time.Now().UTC().Add(-10*time.Minute).Unix(), 10)
 
-	if _, err := v.Verify(signedHeader(v, timestamp, body), body); !errors.Is(err, ErrInvalidSignature) {
+	if _, err := v.Verify(testMethod, testPath, signedHeader(v, timestamp, body), body); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("过期时间戳应被拒绝, got %v", err)
 	}
 }
@@ -70,7 +91,7 @@ func TestVerifyRejectsUnsupportedVersion(t *testing.T) {
 	header := signedHeader(v, timestamp, body)
 	header.Set(HeaderEventVersion, "2")
 
-	if _, err := v.Verify(header, body); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("不受支持版本应被拒绝, got %v", err)
 	}
 }
@@ -95,7 +116,7 @@ func TestVerifyRejectsMalformedHeaders(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			header := signedHeader(v, timestamp, body)
 			tc.mutate(header)
-			if _, err := v.Verify(header, body); !errors.Is(err, ErrInvalidRequest) {
+			if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrInvalidRequest) {
 				t.Fatalf("期望 ErrInvalidRequest, got %v", err)
 			}
 		})

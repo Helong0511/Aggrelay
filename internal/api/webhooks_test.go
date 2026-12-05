@@ -61,14 +61,17 @@ func newWebhookFixture(t *testing.T, store *stubWebhookStore) *webhookFixture {
 
 func newWebhookRequest(t *testing.T, v *webhook.Verifier, tenantID, provider string, body []byte) *http.Request {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/"+tenantID+"/"+provider, strings.NewReader(string(body)))
+	path := "/api/v1/webhooks/" + tenantID + "/" + provider
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-	r.Header.Set(webhook.HeaderEventID, "evt-9001")
+	eventID := "evt-9001"
+	nonce := "nonce-12345678"
+	r.Header.Set(webhook.HeaderEventID, eventID)
 	r.Header.Set(webhook.HeaderEventType, "payment.succeeded")
 	r.Header.Set(webhook.HeaderEventVersion, "1")
 	r.Header.Set(webhook.HeaderTimestamp, timestamp)
-	r.Header.Set(webhook.HeaderNonce, "nonce-12345678")
-	r.Header.Set(webhook.HeaderSignature, v.Sign(timestamp, body))
+	r.Header.Set(webhook.HeaderNonce, nonce)
+	r.Header.Set(webhook.HeaderSignature, v.Sign(timestamp, http.MethodPost, path, eventID, nonce, body))
 	return pathvar.WithVars(r, map[string]string{"tenant_id": tenantID, "provider": provider})
 }
 

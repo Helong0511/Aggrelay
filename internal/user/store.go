@@ -233,6 +233,31 @@ func (s *PostgresStore) FindByID(ctx context.Context, tenantID, id string) (*Use
 	return &u, nil
 }
 
+const disableQuery = `UPDATE users SET status = 'disabled', updated_at = now()
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`
+
+// Disable 将用户置为 disabled；不存在或已删除返回 ErrNotFound。
+func (s *PostgresStore) Disable(ctx context.Context, tenantID, id string) error {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		return ErrInvalidArgument
+	}
+	result, err := s.db.ExecContext(ctx, disableQuery, tenantID, id)
+	if err != nil {
+		return fmt.Errorf("禁用用户失败: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("读取禁用结果失败: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func validateCreate(u *User) error {
 	if u == nil {
 		return ErrInvalidArgument

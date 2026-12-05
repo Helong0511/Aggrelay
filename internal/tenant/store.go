@@ -25,6 +25,7 @@ type Tenant struct {
 
 // Store 抽象组织查询。
 type Store interface {
+	GetByID(ctx context.Context, id string) (*Tenant, error)
 	GetBySlug(ctx context.Context, slug string) (*Tenant, error)
 	Default(ctx context.Context) (*Tenant, error)
 }
@@ -37,6 +38,25 @@ type PostgresStore struct {
 // NewPostgresStore 使用进程内唯一连接池构造存储。
 func NewPostgresStore(db *sql.DB) *PostgresStore {
 	return &PostgresStore{db: db}
+}
+
+const getByIDQuery = `SELECT id::text, slug, name FROM tenants WHERE id = $1::uuid AND status = 'active'`
+
+// GetByID 按租户标识查询启用中的组织；不存在或已停用统一返回 ErrNotFound。
+func (s *PostgresStore) GetByID(ctx context.Context, id string) (*Tenant, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, ErrNotFound
+	}
+	var t Tenant
+	err := s.db.QueryRowContext(ctx, getByIDQuery, id).Scan(&t.ID, &t.Slug, &t.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询组织失败: %w", err)
+	}
+	return &t, nil
 }
 
 const getBySlugQuery = `SELECT id::text, slug, name FROM tenants WHERE lower(slug) = lower($1) AND status = 'active'`

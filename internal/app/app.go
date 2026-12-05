@@ -517,4 +517,15 @@ func (dbChecker) Name() string { return "postgres" }
 
 func (dbChecker) Required() bool { return true }
 
-func (c dbChecker) Check(ctx context.Conte
+func (c dbChecker) Check(ctx context.Context) error { return c.pool.PingContext(ctx) }
+
+type redisChecker struct {
+	client *cache.Client
+}
+
+func (redisChecker) Name() string { return "redis" }
+
+// Redis 仅承担缓存，故障时允许降级，不阻断就绪判定。
+func (redisChecker) Required() bool { return false }
+
+func (c redisChecker) Check(ctx context.Context) error { return c.client.Ping(ctx) }

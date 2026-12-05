@@ -245,7 +245,155 @@
         ]
       }
     },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": [
+          "认证"
+        ],
+        "operationId": "register",
+        "summary": "提交公开注册申请",
+        "description": "公开接口，仅落库为 pending，不直接创建账号。用户名已占用与待审冲突统一返回 registration_unavailable，避免用户枚举。叠加登录限流。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "申请已提交",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "registration_unavailable",
+          "tenant_unavailable",
+          "too_many_requests",
+          "rate_limiter_unavailable",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
     "/api/v1/users": {
+      "get": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "listUsers",
+        "summary": "列出当前租户用户摘要",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "用户列表",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      },
       "post": {
         "tags": [
           "用户"
@@ -332,6 +480,56 @@
       }
     },
     "/api/v1/authz/roles": {
+      "get": {
+        "tags": [
+          "授权"
+        ],
+        "operationId": "listRoles",
+        "summary": "列出当前租户的角色绑定",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "角色绑定列表",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      },
       "post": {
         "tags": [
           "授权"
@@ -464,6 +662,56 @@
       }
     },
     "/api/v1/authz/permissions": {
+      "get": {
+        "tags": [
+          "授权"
+        ],
+        "operationId": "listPermissions",
+        "summary": "列出当前租户的权限策略",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "权限策略列表",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      },
       "post": {
         "tags": [
           "授权"
@@ -587,6 +835,271 @@
           "invalid_idempotency_key",
           "unauthorized",
           "forbidden",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/registrations": {
+      "get": {
+        "tags": [
+          "注册审批"
+        ],
+        "operationId": "listRegistrations",
+        "summary": "分页列出当前租户的注册申请",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "注册申请列表",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "unauthorized",
+          "forbidden",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/registrations/{id}/approve": {
+      "post": {
+        "tags": [
+          "注册审批"
+        ],
+        "operationId": "approveRegistration",
+        "summary": "审批通过注册申请并创建账号",
+        "description": "需要 Bearer 与 registrations 写权限。默认绑定 member；角色绑定失败时禁用新账号并返回 500。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRegistrationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "审批通过并创建用户",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveRegistrationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "not_found",
+          "registration_not_pending",
+          "username_exists",
+          "idempotency_key_reused",
+          "idempotency_in_progress",
+          "payload_too_large",
+          "server_busy",
+          "internal_error"
+        ]
+      }
+    },
+    "/api/v1/registrations/{id}/reject": {
+      "post": {
+        "tags": [
+          "注册审批"
+        ],
+        "operationId": "rejectRegistration",
+        "summary": "驳回注册申请",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRegistrationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-error-codes": [
+          "invalid_request",
+          "invalid_idempotency_key",
+          "unauthorized",
+          "forbidden",
+          "registration_not_pending",
           "idempotency_key_reused",
           "idempotency_in_progress",
           "payload_too_large",
@@ -2146,7 +2659,7 @@
         ],
         "operationId": "receiveWebhook",
         "summary": "接收外部签名回调",
-        "description": "外部系统回调入口，不使用 Bearer 认证，改为校验 HMAC-SHA256 签名、时间戳窗口、Nonce、事件类型、事件版本与事件标识。签名内容为 \"<timestamp>.<原始请求体>\"，签名头格式为 sha256=<小写十六进制>。租户标识由路径显式提供。回调按 (tenant_id, provider, external_event_id) 唯一去重：首次接收在同一事务内写入入站记录与 Outbox 事件并返回 202；重复回调返回 200 duplicate 且不产生副作用。未配置回调签名密钥时返回 503 webhook_not_configured。请求体上限 64 KiB。",
+        "description": "外部系统回调入口，不使用 Bearer 认证，改为校验 HMAC-SHA256 签名、时间戳窗口、Nonce、事件类型、事件版本与事件标识。签名内容为 \"<timestamp>.<METHOD>.<path>.<event_id>.<nonce>.<原始请求体>\"（path 为含租户与 provider 的完整请求路径），签名头格式为 sha256=<小写十六进制>。租户标识由路径显式提供。回调按 (tenant_id, provider, external_event_id) 唯一去重：首次接收在同一事务内写入入站记录与 Outbox 事件并返回 202；重复回调返回 200 duplicate 且不产生副作用。未配置回调签名密钥时返回 503 webhook_not_configured。请求体上限 64 KiB。",
         "security": [],
         "parameters": [
           {
@@ -3047,6 +3560,285 @@
             "enum": [
               "active"
             ]
+          }
+        }
+      },
+      "UserListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "username",
+                "status",
+                "created_at"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 1024,
+            "writeOnly": true
+          },
+          "tenant_slug": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "RegisterResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "user_id",
+                "username",
+                "role"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "user_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "PermissionListResponse": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "object",
+                "action"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "object": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RegistrationListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "limit",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "username",
+                "email",
+                "status",
+                "submitted_at"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "submitted_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "submitted_ip": {
+                  "type": "string"
+                },
+                "user_agent": {
+                  "type": "string"
+                },
+                "reviewed_by": {
+                  "type": "string"
+                },
+                "reviewer_name": {
+                  "type": "string"
+                },
+                "reviewed_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "review_note": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        }
+      },
+      "ApproveRegistrationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "member",
+              "viewer"
+            ]
+          }
+        }
+      },
+      "ApproveRegistrationResponse": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "username",
+          "status",
+          "role"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active"
+            ]
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
+      "RejectRegistrationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 200
           }
         }
       },

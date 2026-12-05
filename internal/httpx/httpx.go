@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
 const requestIDHeader = "X-Request-Id"
@@ -29,7 +31,6 @@ type checkResult struct {
 	Required  bool   `json:"required"`
 	Status    string `json:"status"`
 	LatencyMs int64  `json:"latencyMs"`
-	Error     string `json:"error,omitempty"`
 }
 
 // Healthz 返回进程存活状态，不检查外部依赖。
@@ -55,7 +56,9 @@ func Readyz(checkers ...Checker) http.HandlerFunc {
 				LatencyMs: time.Since(start).Milliseconds(),
 			}
 			if err != nil {
-				result.Error = err.Error()
+				// 依赖错误原文只记运行日志，不回写响应，避免公网探测拿到内部细节。
+				logx.WithContext(ctx).Errorf("就绪检查失败: name=%s required=%v err=%v",
+					checker.Name(), checker.Required(), err)
 				if checker.Required() {
 					result.Status = "error"
 					ready = false

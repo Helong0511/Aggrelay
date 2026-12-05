@@ -22,7 +22,6 @@ import (
 
 const (
 	maxLoginBodyBytes  = 4096
-	maxUsernameLength  = 128
 	maxPasswordLength  = 1024
 	dummyPasswordValue = "aggrelay-dummy-password-for-timing"
 )
@@ -32,8 +31,9 @@ type TokenIssuer interface {
 	Issue(tenantID, userID string, now time.Time) (string, error)
 }
 
-// TenantResolver 抽象组织代码与默认组织解析。
+// TenantResolver 抽象组织标识、组织代码与默认组织解析。
 type TenantResolver interface {
+	GetByID(ctx context.Context, id string) (*tenant.Tenant, error)
 	GetBySlug(ctx context.Context, slug string) (*tenant.Tenant, error)
 	Default(ctx context.Context) (*tenant.Tenant, error)
 }
@@ -126,9 +126,10 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	username := strings.TrimSpace(req.Username)
-	if username == "" || len(username) > maxUsernameLength {
-		writeError(w, http.StatusBadRequest, "invalid_request", "用户名不能为空且不超过 128 字节")
+	username, ok := user.NormalizeUsername(req.Username)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"用户名必须为 3..128 字节，且仅含小写字母、数字、点、下划线或连字符")
 		return
 	}
 	if req.Password == "" || len(req.Password) > maxPasswordLength {
@@ -180,14 +181,23 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 // errTenantRequired 表示既未提供租户标识，也没有可用的组织解析器。
 var errTenantRequired = errors.New("缺少组织标识")
 
-// resolveTenant 解析登录目标租户：优先使用显式 UUID，其次组织代码，最后唯一默认组织。
+// resolveTenant 解析登录目标租户：优先使用显式 UUID（须为启用中的组织），其次组织代码，最后唯一默认组织。
 func (h *LoginHandler) resolveTenant(ctx context.Context, req loginRequest) (string, error) {
 	if raw := strings.TrimSpace(req.TenantID); raw != "" {
 		parsed, err := uuid.Parse(raw)
 		if err != nil {
 			return "", errTenantRequired
 		}
-		return parsed.String(), nil
+		tenantID := parsed.String()
+		if h.tenants == nil {
+			// 测试或未注入组织解析器时退化为仅校验 UUID 格式。
+			return tenantID, nil
+		}
+		found, err := h.tenants.GetByID(ctx, tenantID)
+		if err != nil {
+			return "", err
+		}
+		return found.ID, nil
 	}
 	if h.tenants == nil {
 		return "", errTenantRequired

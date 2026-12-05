@@ -111,6 +111,35 @@ func TestCreateInsertsUser(t *testing.T) {
 	}
 }
 
+func TestDisableMarksUserDisabled(t *testing.T) {
+	store, mock := newMockStore(t)
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	mock.ExpectExec(`UPDATE users SET status = 'disabled'`).
+		WithArgs(tenantID, userID).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := store.Disable(context.Background(), tenantID, userID); err != nil {
+		t.Fatalf("禁用用户失败: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL 期望未满足: %v", err)
+	}
+}
+
+func TestDisableNotFound(t *testing.T) {
+	store, mock := newMockStore(t)
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	mock.ExpectExec(`UPDATE users SET status = 'disabled'`).
+		WithArgs(tenantID, userID).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	if err := store.Disable(context.Background(), tenantID, userID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("影响行数为 0 应返回 ErrNotFound, got %v", err)
+	}
+}
+
 func TestCreateMapsUniqueViolationToConflict(t *testing.T) {
 	store, mock := newMockStore(t)
 	mock.ExpectExec(normalizedCreateQuery()).

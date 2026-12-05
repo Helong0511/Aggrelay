@@ -62,6 +62,28 @@ func TestReadyzOptionalFailureDegrades(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("可选依赖失败不应返回 503，实际 %d", recorder.Code)
 	}
+	var body struct {
+		Status string `json:"status"`
+		Checks []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应不是合法 JSON: %v", err)
+	}
+	if body.Status != "ok" {
+		t.Fatalf("status 期望 ok，实际 %s", body.Status)
+	}
+	for _, check := range body.Checks {
+		if check.Error != "" {
+			t.Fatalf("就绪响应不得包含错误原文，检查项 %s 含 %q", check.Name, check.Error)
+		}
+		if check.Name == "redis" && check.Status != "degraded" {
+			t.Fatalf("redis 期望 degraded，实际 %s", check.Status)
+		}
+	}
 }
 
 func TestRequestIDPreservesValidValue(t *testing.T) {

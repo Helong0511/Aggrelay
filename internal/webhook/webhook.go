@@ -73,9 +73,15 @@ func NewVerifier(secret []byte, tolerance time.Duration) (*Verifier, error) {
 	}, nil
 }
 
-// Verify 按请求头与原始请求体验证签名、时间窗与字段格式。
+// Verify 按方法、路径、请求头与原始请求体验证签名、时间窗与字段格式。
 // 先校验字段格式，再校验时间窗，最后用常量时间比较签名。
-func (v *Verifier) Verify(header http.Header, body []byte) (Meta, error) {
+// 签名串绑定 method、path、event_id、nonce，防止改路径或改事件头后复用同一签名。
+func (v *Verifier) Verify(method, path string, header http.Header, body []byte) (Meta, error) {
+	method = strings.TrimSpace(method)
+	path = strings.TrimSpace(path)
+	if method == "" || path == "" || path[0] != '/' {
+		return Meta{}, fmt.Errorf("%w: 请求方法与路径无效", ErrInvalidRequest)
+	}
 	eventID := strings.TrimSpace(header.Get(HeaderEventID))
 	if !validText(eventID, 1, 200) {
 		return Meta{}, fmt.Errorf("%w: %s 必须为 1..200 字节", ErrInvalidRequest, HeaderEventID)
@@ -119,11 +125,8 @@ func (v *Verifier) Verify(header http.Header, body []byte) (Meta, error) {
 		return Meta{}, fmt.Errorf("%w: 时间戳超出允许窗口", ErrInvalidSignature)
 	}
 
-	mac := hmac.New(sha256.New, v.secret)
-	_, _ = mac.Write([]byte(timestampRaw))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write(body)
-	if !hmac.Equal(mac.Sum(nil), provided) {
+	expected := v.signPayload(timestampRaw, method, path, eventID, nonce, body)
+	if !hmac.Equal(expected, provided) {
 		return Meta{}, ErrInvalidSignature
 	}
 
@@ -137,12 +140,25 @@ func (v *Verifier) Verify(header http.Header, body []byte) (Meta, error) {
 }
 
 // Sign 生成签名头取值，供测试与对端联调参考；生产密钥不得出现在日志中。
-func (v *Verifier) Sign(timestamp string, body []byte) string {
+// 签名内容为 <timestamp>.<METHOD>.<path>.<event_id>.<nonce>.<body>。
+func (v *Verifier) Sign(timestamp, method, path, eventID, nonce string, body []byte) string {
+	return signaturePrefix + hex.EncodeToString(v.signPayload(timestamp, method, path, eventID, nonce, body))
+}
+
+func (v *Verifier) signPayload(timestamp, method, path, eventID, nonce string, body []byte) []byte {
 	mac := hmac.New(sha256.New, v.secret)
 	_, _ = mac.Write([]byte(timestamp))
 	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write([]byte(method))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write([]byte(path))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write([]byte(eventID))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write([]byte(nonce))
+	_, _ = mac.Write([]byte("."))
 	_, _ = mac.Write(body)
-	return signaturePrefix + hex.EncodeToString(mac.Sum(nil))
+	return mac.Sum(nil)
 }
 
 // SupportedVersion 判断事件版本是否受支持。当前仅支持版本 1。

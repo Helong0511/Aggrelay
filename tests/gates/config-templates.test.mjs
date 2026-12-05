@@ -140,6 +140,11 @@ test("阶段3 Nginx 内网入口限制请求并转发到 API，公网 HTTPS 模�
   assert.match(tls, /ssl_certificate_key\s+\/etc\/aggrelay\/tls\/privkey\.pem;/);
   assert.match(tls, /ssl_protocols\s+TLSv1\.2\s+TLSv1\.3;/);
   assert.match(tls, /client_max_body_size\s+100m;/);
+  assert.match(tls, /location\s+\/api\//);
+  assert.match(tls, /location\s+=\s+\/healthz/);
+  assert.match(tls, /location\s+=\s+\/metrics\s*\{\s*return\s+404;/s);
+  assert.match(tls, /location\s+=\s+\/readyz\s*\{\s*return\s+404;/s);
+  assert.match(tls, /root\s+\/var\/www\/aggrelay;/);
   assert.match(tls, /proxy_pass\s+http:\/\/127\.0\.0\.1:18080;/);
   assert.match(tls, /proxy_read_timeout\s+300s;/);
   assert.match(tls, /Strict-Transport-Security/);

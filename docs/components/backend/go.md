@@ -419,7 +419,7 @@ go run ./cmd/aggrelay-bootstrap -config configs/aggrelay-api.yaml `
 | 唯一约束 | `(tenant_id, source_system, source_event_id)` 保证同一业务事件只入队一次；冲突按幂等处理，不产生重复事件 |
 | Inbox 去重 | `(tenant_id, consumer_name, event_id)` 唯一，`InsertInbox` 返回是否首次，重复投递直接跳过 |
 | Webhook 校验头 | `X-Webhook-Event-Id`、`X-Webhook-Event-Type`、`X-Webhook-Event-Version`、`X-Webhook-Timestamp`、`X-Webhook-Nonce`、`X-Webhook-Signature` |
-| 签名算法 | `sha256=<hex>`，HMAC 内容为 `<timestamp>.<原始请求体>`；时间窗由 `Webhook.TimestampToleranceSeconds` 控制（默认 300、范围 30～900）；当前仅接受 `event_version=1` |
+| 签名算法 | `sha256=<hex>`，HMAC 内容为 `<timestamp>.<METHOD>.<path>.<event_id>.<nonce>.<原始请求体>`；时间窗由 `Webhook.TimestampToleranceSeconds` 控制（默认 300、范围 30～900）；当前仅接受 `event_version=1` |
 | 回调去重 | `(tenant_id, provider, external_event_id)` 唯一；首次接收返回 202 并同事务写入 Outbox，重复返回 200 `duplicate` |
 | 回调上限 | 请求体 64 KiB，超出拒绝；租户 UUID 与 provider 令牌在触库前校验 |
 | 任务联动 | 任务创建、回执提交、验收、驳回、取消在同一事务追加 `task.created`、`task.receipt.submitted`、`task.accepted`、`task.rejected`、`task.canceled`，`source_event_id` 为 `<taskID>:<version>` |
@@ -517,4 +517,4 @@ node --test tests/gates/docs.test.mjs tests/gates/resource-budget.test.mjs tests
 - 并发保护为进程级固定上限，不按路由或租户隔离；已接入业务指标，但未做真实压测，`MaxInFlight` 默认值是否匹配目标机待验证。
 - 并发拒绝发生在认证与幂等之前，不写审计与安全事件，仅由运行日志、访问日志与指标覆盖。
 - 业务指标仅由单元测试验证自增与默认注册表可见性，未在真实服务抓取，也未配置告警阈值与仪表盘；`/metrics` 无鉴权，依赖回环监听。
-- go-zero 原生 `B
+- go-zero 原生 `Breaker`/`Shedding` 在 CPU 阈值或错误率触发时返回空响应体 503，早于自定义中间件，不写审计、指标与安全事件；统一错误码契约只覆盖自定义 503。

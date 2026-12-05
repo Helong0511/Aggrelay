@@ -83,7 +83,7 @@ func (h *WebhookHandler) Receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	meta, err := h.verifier.Verify(r.Header, body)
+	meta, err := h.verifier.Verify(r.Method, r.URL.Path, r.Header, body)
 	if err != nil {
 		switch {
 		case errors.Is(err, webhook.ErrUnsupportedVersion):

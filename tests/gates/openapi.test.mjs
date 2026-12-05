@@ -22,6 +22,7 @@ const publicOperations = new Set([
   "get /readyz",
   "get /metrics",
   "post /api/v1/auth/login",
+  "post /api/v1/auth/register",
   "post /api/v1/webhooks/{tenant_id}/{provider}"
 ]);
 
@@ -108,7 +109,7 @@ test("受保护接口声明 Bearer 认证，写接口要求幂等键", () => {
   const idempotent = operations.filter(({ route, method }) =>
     writeMethods.has(method)
     && route.startsWith("/api/v1/")
-    && !["/api/v1/auth/login", "/api/v1/auth/me"].includes(route)
+    && !["/api/v1/auth/login", "/api/v1/auth/me", "/api/v1/auth/register"].includes(route)
     && !signatureVerifiedRoutes.has(route));
   assert.ok(idempotent.length > 0, "未找到需要幂等的写接口");
 

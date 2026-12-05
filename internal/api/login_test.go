@@ -12,6 +12,7 @@ import (
 
 	"aggrelay/internal/audit"
 	"aggrelay/internal/auth"
+	"aggrelay/internal/tenant"
 	"aggrelay/internal/user"
 )
 
@@ -22,13 +23,15 @@ const (
 )
 
 type stubStore struct {
-	u    *user.User
-	err  error
-	hits int
+	u        *user.User
+	err      error
+	hits     int
+	username string
 }
 
-func (s *stubStore) FindByUsername(context.Context, string, string) (*user.User, error) {
+func (s *stubStore) FindByUsername(_ context.Context, _, username string) (*user.User, error) {
 	s.hits++
+	s.username = username
 	return s.u, s.err
 }
 
@@ -85,7 +88,7 @@ func TestLoginSuccess(t *testing.T) {
 	handler := newLoginHandler(t, store, issuer)
 
 	recorder := httptest.NewRecorder()
-	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"Alice","password":"`+testPassword+`"}`))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("登录应成功, got %d: %s", recorder.Code, recorder.Body.String())
@@ -102,6 +105,46 @@ func TestLoginSuccess(t *testing.T) {
 	}
 	if issuer.tenant != testTenantID || issuer.uid != "user-1" {
 		t.Fatalf("签发器应收到用户租户与 ID, got %q %q", issuer.tenant, issuer.uid)
+	}
+	if store.username != "alice" {
+		t.Fatalf("登录用户名应规范化为小写, got %q", store.username)
+	}
+}
+
+type stubTenantResolver struct {
+	byID  map[string]*tenant.Tenant
+	errID error
+}
+
+func (s *stubTenantResolver) GetByID(_ context.Context, id string) (*tenant.Tenant, error) {
+	if s.errID != nil {
+		return nil, s.errID
+	}
+	if found, ok := s.byID[id]; ok {
+		return found, nil
+	}
+	return nil, tenant.ErrNotFound
+}
+
+func (s *stubTenantResolver) GetBySlug(context.Context, string) (*tenant.Tenant, error) {
+	return nil, tenant.ErrNotFound
+}
+
+func (s *stubTenantResolver) Default(context.Context) (*tenant.Tenant, error) {
+	return nil, tenant.ErrNotFound
+}
+
+func TestLoginRejectsInactiveTenantID(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
+	handler.WithTenantResolver(&stubTenantResolver{errID: tenant.ErrNotFound})
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+	if store.hits != 0 {
+		t.Fatal("停用或未知组织不得继续查询用户")
 	}
 }
 
