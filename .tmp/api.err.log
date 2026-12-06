@@ -1,2 +1,0 @@
-{"@timestamp":"2026-11-29T22:11:39.829+08:00","caller":"fileretention/reconcile.go:87","content":"发现 1 个元数据引用的磁盘对象缺失，需人工核查","level":"error"}
-exit status 0xffffffff

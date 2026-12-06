@@ -1,0 +1,47 @@
+# ===== 临时目录与本地测试数据 =====
+.tmp/
+/tmp/
+
+# ===== Go 编译产物 =====
+/bin/
+*.exe
+*.test
+*.out
+/cmd/aggrelay-api/aggrelay-api
+/cmd/aggrelay-bootstrap/aggrelay-bootstrap
+/cmd/aggrelay-migrate/aggrelay-migrate
+
+# ===== 覆盖率与性能分析 =====
+coverage.*
+*.prof
+*.pprof
+
+# ===== 日志与备份 =====
+*.log
+*.dump
+/data/
+/backups/
+/pgdata/
+/redis-data/
+/redis7/
+
+# ===== 敏感配置与凭据（部署时通过环境变量注入）=====
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.p12
+*.pfx
+
+# ===== 编辑器与操作系统文件 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Node / 前端构建产物 =====
+node_modules/
+dist/
+dist-secure.tar.gz
