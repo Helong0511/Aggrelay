@@ -19,6 +19,7 @@ import (
 	"aggrelay/internal/audit"
 	"aggrelay/internal/auth"
 	"aggrelay/internal/httpx"
+	"aggrelay/internal/i18n"
 	"aggrelay/internal/metrics"
 )
 
@@ -27,8 +28,9 @@ const (
 	HeaderKey = "Idempotency-Key"
 	// ReplayHeader 标记响应来自幂等记录重放。
 	ReplayHeader = "Idempotency-Replayed"
-	// MinKeyLength 与 MaxKeyLength 是幂等键的字节长度边界。
+	// MinKeyLength 是幂等键的字节长度下限。
 	MinKeyLength = 8
+	// MaxKeyLength 是幂等键的字节长度上限。
 	MaxKeyLength = 128
 	// maxRequestBodyBytes 是参与摘要计算的请求体上限。
 	maxRequestBodyBytes = 1 << 20
@@ -124,6 +126,13 @@ func (m *Middleware) Wrap(next http.HandlerFunc) http.HandlerFunc {
 // execute 执行下游处理器并缓存响应，随后写回幂等记录再返回客户端。
 func (m *Middleware) execute(w http.ResponseWriter, r *http.Request, rec Record, next http.HandlerFunc) {
 	captured := newCaptureWriter()
+	// captureWriter 使用独立 Header map，需把语言协商结果带入，否则下游处理器
+	// 的错误提示仍为中文，而最终响应头声明为其它语言，造成契约不一致。
+	for _, key := range []string{i18n.ContentLanguageHeader, i18n.VaryHeader} {
+		if value := w.Header().Get(key); value != "" {
+			captured.header.Set(key, value)
+		}
+	}
 	func() {
 		defer func() {
 			if panicValue := recover(); panicValue != nil {
@@ -176,7 +185,7 @@ func (m *Middleware) recordConflict(r *http.Request, claims *auth.Claims, scope,
 	if m.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,
@@ -305,14 +314,19 @@ func requestClientIP(r *http.Request) string {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string, unauthorized bool) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	localized := httpx.LocalizedMessage(w, message)
 	if unauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
+	if httpx.ProblemDetailsEnabled() {
+		_ = httpx.WriteProblem(w, status, httpx.NewProblem(status, code, localized))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"code":    code,
-		"message": message,
+		"message": localized,
 	})
 }
 
@@ -327,14 +341,17 @@ func newCaptureWriter() *captureWriter {
 	return &captureWriter{header: make(http.Header)}
 }
 
+// Header 实现 http.ResponseWriter，返回捕获的响应头。
 func (c *captureWriter) Header() http.Header { return c.header }
 
+// WriteHeader 实现 http.ResponseWriter，只记录首次状态码。
 func (c *captureWriter) WriteHeader(status int) {
 	if c.status == 0 {
 		c.status = status
 	}
 }
 
+// Write 实现 http.ResponseWriter，把响应体缓冲到内存供幂等快照写回。
 func (c *captureWriter) Write(p []byte) (int, error) {
 	if c.status == 0 {
 		c.status = http.StatusOK

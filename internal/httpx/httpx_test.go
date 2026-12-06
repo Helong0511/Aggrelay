@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -133,5 +134,11 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 	if headers.Get("Cache-Control") != "no-store" {
 		t.Fatal("缺少 Cache-Control")
+	}
+	if headers.Get("Permissions-Policy") != permissionsPolicy {
+		t.Fatalf("Permissions-Policy 与常量不一致: %q", headers.Get("Permissions-Policy"))
+	}
+	if !strings.Contains(headers.Get("Permissions-Policy"), "unload=()") {
+		t.Fatal("Permissions-Policy 未显式禁用 unload")
 	}
 }

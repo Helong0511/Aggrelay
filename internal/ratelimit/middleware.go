@@ -67,7 +67,7 @@ func recordRateLimited(r *http.Request, recorder audit.SecurityRecorder) {
 	if recorder == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.SecurityEvent{
 		EventType: audit.EventRateLimit,

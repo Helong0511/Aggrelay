@@ -1,12 +1,15 @@
-// Package upload 的过期会话清理：标记 expired 并删除分片目录，
-// 分片残留只由本任务负责，staging 清理与磁盘对账不触碰 chunks 目录。
 package upload
+
+// 本文件实现过期会话清理：标记 expired 并删除分片目录。
+// 分片残留只由本任务负责，staging 清理与磁盘对账不触碰 chunks 目录。
+// 包级说明统一放在 store.go，避免 go doc 拼接出重复的包文档。
 
 import (
 	"aggrelay/internal/audit"
 	"context"
 	"time"
 
+	"aggrelay/internal/httpx"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -93,7 +96,7 @@ func recordExpired(ctx context.Context, recorder audit.Recorder, session *Expire
 	if recorder == nil {
 		return
 	}
-	auditCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	auditCtx, cancel := httpx.DetachedFrom(ctx, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID: session.TenantID,

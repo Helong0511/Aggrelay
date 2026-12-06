@@ -3,7 +3,7 @@
   "info": {
     "title": "Aggrelay API",
     "version": "0.14.0",
-    "description": "阶段 5 当前已实现接口的 OpenAPI 契约。服务仅监听回环地址；受保护接口使用 Bearer JWT，租户只取令牌声明，不接受请求体传入的租户参数；写接口要求 Idempotency-Key。所有 /api/v1 接口叠加进程级并发上限，额度耗尽时返回 503 server_busy 与 Retry-After。文件上传为流式处理：原始请求体即文件内容，边落盘边计算 SHA-256，单次上限由 FileStorage.MaxUploadBytes（默认 100MiB）决定；启动校验强制 HTTP MaxBytes 不小于该值。秒传查询仅在同一租户同一上传者范围内按内容摘要复用，跨用户去重未开放。文件下载支持基于 HTTP Range 的断点续传（单区间与多区间由标准库处理），命中返回 206 与 Content-Range，范围非法返回 416。大文件支持分片上传与断点续传：会话状态以 PostgreSQL 为权威，分片按编号落盘，合并全程流式、单次缓冲有界；过期会话由后台任务清理。任务中心提供下达、回执提交、验收、驳回与取消：状态机为 pending -> submitted -> accepted/rejected，rejected 可重新提交，pending/submitted 可取消；状态迁移在事务内对任务行加锁并按版本号校验，仅任务负责人可提交回执、仅创建人可验收/驳回/取消。本契约由 tests/gates/openapi.test.mjs 与应用注册路由、Go 源码错误码做静态一致性校验，尚未执行完整 OpenAPI Schema 校验或代码生成。",
+    "description": "阶段 5 当前已实现接口的 OpenAPI 契约。服务仅监听回环地址；受保护接口使用 Bearer JWT，租户只取令牌声明，不接受请求体传入的租户参数；写接口要求 Idempotency-Key。所有 /api/v1 接口叠加进程级并发上限，额度耗尽时返回 503 server_busy 与 Retry-After。文件上传为流式处理：原始请求体即文件内容，边落盘边计算 SHA-256，单次上限由 FileStorage.MaxUploadBytes（默认 100MiB）决定；启动校验强制 HTTP MaxBytes 不小于该值。秒传查询仅在同一租户同一上传者范围内按内容摘要复用，跨用户去重未开放。文件下载支持基于 HTTP Range 的断点续传（单区间与多区间由标准库处理），命中返回 206 与 Content-Range，范围非法返回 416。大文件支持分片上传与断点续传：会话状态以 PostgreSQL 为权威，分片按编号落盘，合并全程流式、单次缓冲有界；过期会话由后台任务清理。任务中心提供下达、回执提交、验收、驳回与取消：状态机为 pending -> submitted -> accepted/rejected，rejected 可重新提交，pending/submitted 可取消；状态迁移在事务内对任务行加锁并按版本号校验，仅任务负责人可提交回执、仅创建人可验收/驳回/取消。本契约由 tests/gates/openapi.test.mjs 与应用注册路由、Go 源码错误码做静态一致性校验，尚未执行完整 OpenAPI Schema 校验或代码生成。 错误响应默认采用 {code,message}；Config.API.ProblemDetails 启用后按 RFC 9457 输出 application/problem+json，并保留 code/message 扩展成员。所有响应携带 W3C Trace Context traceparent；弃用端点（当前无）按 Deprecation / Sunset / Link 通知。",
     "x-status": "未验证可部署：已在本机隔离的临时 PostgreSQL 15.17 与 Redis 7.4.11 上完成真实进程端到端联调，但目标 PostgreSQL 16/PgBouncer/Redis 7.4.12 与真实 Ubuntu 均未验证"
   },
   "servers": [
@@ -3337,6 +3337,25 @@
             "true"
           ]
         }
+      },
+      "Traceparent": {
+        "description": "W3C Trace Context Level 1 追踪上下文（00-traceid-spanid-flags）。",
+        "schema": {
+          "type": "string",
+          "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+        }
+      },
+      "Deprecation": {
+        "description": "端点弃用生效时间；仅弃用端点返回。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Sunset": {
+        "description": "端点计划停用时间（HTTP-date）；仅弃用端点返回。",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "schemas": {
@@ -4531,6 +4550,67 @@
             "description": "当前用户未读通知总数。"
           }
         }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "RFC 9457 问题详情（母版兼容格式）；客户端必须忽略无法识别的扩展成员。",
+        "required": [
+          "type",
+          "status",
+          "title",
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "default": "about:blank"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 599
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string",
+            "format": "uri"
+          },
+          "code": {
+            "type": "string",
+            "description": "母版稳定错误码（兼容扩展成员）"
+          },
+          "message": {
+            "type": "string",
+            "description": "本地化用户提示（兼容扩展成员）"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "pointer"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -4747,5 +4827,6 @@
         }
       }
     }
-  }
+  },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema"
 }

@@ -1,0 +1,61 @@
+# S4/L4 集群档位：Go API 多实例模板单元。
+# 用法：systemctl enable --now aggrelay-go@1 aggrelay-go@2 aggrelay-go@3
+# 每个实例必须有独立的 /etc/aggrelay/config-<实例号>.yaml，监听不同回环端口
+# （18080/18081/18082 …），并与 conf.d/aggrelay-upstream.conf 的 server 行一一对应。
+# 单实例档位请继续使用 aggrelay-go.service，不要同时启用两套单元。
+
+[Unit]
+Description=Aggrelay Go API (instance %i)
+Wants=network-online.target pgbouncer.service aggrelay-redis.service
+After=network-online.target pgbouncer.service aggrelay-redis.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=aggrelay
+Group=aggrelay
+WorkingDirectory=/data/Aggrelay
+# 秘密只从受控环境文件读取（0600，属主 root）；实例号仅用于选择配置文件。
+EnvironmentFile=/etc/aggrelay/aggrelay.env
+Environment=AGGRELAY_INSTANCE=%i
+ExecStart=/data/Aggrelay/bin/aggrelay-api -config /etc/aggrelay/config-%i.yaml
+Environment=GOMAXPROCS=4
+Environment=GOGC=100
+Environment=GOMEMLIMIT=1024MiB
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+SuccessExitStatus=0
+
+MemoryHigh=1280M
+MemoryMax=1536M
+CPUWeight=200
+IOWeight=100
+TasksMax=512
+LimitNOFILE=4096
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+RuntimeDirectory=aggrelay-%i
+LogsDirectory=aggrelay
+ReadWritePaths=/data/Aggrelay /var/log/aggrelay
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aggrelay-%i
+
+[Install]
+WantedBy=multi-user.target

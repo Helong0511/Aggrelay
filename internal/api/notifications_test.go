@@ -154,7 +154,10 @@ func TestListNotificationsRejectsBadQuery(t *testing.T) {
 func TestListNotificationsAcceptsCursorAndStatus(t *testing.T) {
 	fx := newNotificationFixture(t, &stubNotificationStore{})
 	cursorID := uuid.NewString()
-	cursor := encodeListCursor(time.Now().UTC(), cursorID)
+	// 游标必须绑定生成它的查询条件（scope + 租户 + 过滤参数），与生产契约一致。
+	baseReq := newAuthRequest(http.MethodGet, "/api/v1/notifications?status=unread", nil)
+	fp := listCursorFingerprint("notifications", fx.claims.TenantID, fx.claims.UserID, listQueryFilters(baseReq)...)
+	cursor := encodeListCursor(time.Now().UTC(), cursorID, fp)
 	r := newAuthRequest(http.MethodGet, "/api/v1/notifications?status=unread&cursor="+cursor, nil)
 	rec := httptest.NewRecorder()
 	fx.wrap(fx.handler.List)(rec, r)

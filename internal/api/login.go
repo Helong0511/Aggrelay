@@ -3,7 +3,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -103,7 +102,7 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
 
 	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httpx.DecodeBody(w, r, maxLoginBodyBytes, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
 		return
 	}
@@ -239,7 +238,7 @@ func (h *LoginHandler) record(r *http.Request, tenantID, userID, result, reason 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,

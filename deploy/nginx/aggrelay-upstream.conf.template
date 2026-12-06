@@ -1,0 +1,19 @@
+# S4/L4 集群档位：Go API 多实例上游池。
+# 安装位置：/etc/nginx/conf.d/aggrelay-upstream.conf
+#
+# 使用前提：
+#   1. 至少两个 aggrelay-go@.service 实例，各自监听不同回环端口（18080/18081/…）。
+#   2. 所有实例共享同一 PostgreSQL / Redis / 共享对象存储；不得使用本地磁盘文件存储。
+#   3. 后台任务必须启用 WorkerCoordinator=pg-advisory 选主，避免多实例重复清理。
+# 由派生平台按实例数量生成 server 行；本模板给出三实例示例，复制前务必核对端口。
+# Nginx 开源版仅支持被动健康检查：max_fails/fail_timeout 会把连续失败实例临时摘除。
+
+upstream aggrelay_api {
+    least_conn;
+    server 127.0.0.1:18080 max_fails=3 fail_timeout=10s;
+    server 127.0.0.1:18081 max_fails=3 fail_timeout=10s;
+    server 127.0.0.1:18082 max_fails=3 fail_timeout=10s;
+    keepalive 64;
+    keepalive_requests 1000;
+    keepalive_timeout 60s;
+}

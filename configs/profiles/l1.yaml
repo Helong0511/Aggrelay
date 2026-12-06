@@ -1,0 +1,96 @@
+# L1 极简档：2 核 4G 单机。
+# 组件：Go API + 本机 PostgreSQL + Nginx；不部署 PgBouncer 与 Redis。
+# 秘密仅通过环境变量提供：AGGRELAY_DB_PASSWORD、AGGRELAY_JWT_SECRET。
+# Cache=none 时不需要 AGGRELAY_REDIS_PASSWORD。
+
+Name: aggrelay-api
+Host: 127.0.0.1
+Port: 8080
+Mode: pro
+Timeout: 20000
+MaxConns: 64
+MaxBytes: 104857600
+CpuThreshold: 900
+
+Profile: l1
+
+Network:
+  BindMode: loopback
+
+Adapters:
+  Storage: local
+  Cache: none
+  Limiter: local
+  Database: single
+  WorkerCoordinator: none
+
+# 显式覆盖功能集；省略时继承档位默认值（与下方一致）。
+Features:
+  Registration: true
+  Files: true
+  ChunkedUpload: false
+  Tasks: false
+  Events: false
+  Webhooks: false
+  Notifications: false
+
+Log:
+  Level: info
+  Mode: console
+  Encoding: json
+
+Database:
+  Host: 127.0.0.1
+  Port: 5432
+  Name: aggrelay
+  User: aggrelay_api
+  PasswordEnv: AGGRELAY_DB_PASSWORD
+  SSLMode: disable
+  MaxOpenConns: 12
+  MaxIdleConns: 6
+  ConnMaxLifetimeSeconds: 1800
+  ConnMaxIdleTimeSeconds: 300
+  ConnectTimeoutMs: 3000
+
+# Cache=none 时本段仅用于保持配置结构一致，不会被连接。
+Redis:
+  Host: 127.0.0.1
+  Port: 6379
+  Username: aggrelay
+  PasswordEnv: AGGRELAY_REDIS_PASSWORD
+  Mode: single
+  DialTimeoutMs: 1000
+  ReadTimeoutMs: 800
+  WriteTimeoutMs: 800
+  MaxConcurrent: 16
+
+App:
+  ReadHeaderTimeoutMs: 5000
+  IdleTimeoutMs: 60000
+  MaxHeaderBytes: 32768
+  ShutdownTimeoutMs: 25000
+  MaxInFlight: 32
+
+Auth:
+  JWTSecretEnv: AGGRELAY_JWT_SECRET
+  JWTIssuer: aggrelay-api
+  JWTAudience: aggrelay-web
+  JWTTTLMinutes: 60
+
+RateLimit:
+  LoginPerSecond: 5
+  LoginBurst: 10
+  MaxKeys: 10000
+
+FileStorage:
+  RootDir: ./data/files
+  MaxUploadBytes: 104857600
+  PurgeRetentionHours: 168
+  PurgeIntervalMinutes: 60
+  ChunkSizeBytes: 8388608
+  UploadSessionTTLHours: 24
+  UploadCleanupIntervalMinutes: 60
+
+Webhook:
+  SecretEnv: AGGRELAY_WEBHOOK_SECRET
+  TimestampToleranceSeconds: 300

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- viewport-fit=cover 使 iOS 刘海屏 / 挖孔屏的 safe-area-inset-* 生效；
+         CSS 中配合 env() 留白，避免内容被系统区域遮挡。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- 明确声明浅色配色，避免 Android WebView / iOS 深色模式自动反色表单控件。 -->
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#f5f7fa" />
+    <title>Aggrelay · 管理控制台</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

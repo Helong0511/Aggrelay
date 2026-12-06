@@ -14,16 +14,15 @@ import (
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/rest"
+
+	"aggrelay/internal/i18n"
+	"aggrelay/internal/profile"
 )
 
 const (
-	// maxHTTPConns 与 resource-budget.json 的 concurrency.httpMaxRequests 一致。
+	// maxHTTPConns 是 L2 档位的 HTTP 并发上限，仅供配置测试断言边界使用。
+	// 运行时上限由 profile.Limits.HTTPMaxConns 按档注入，本包不再据此校验，避免把 L2 写死。
 	maxHTTPConns = 128
-	// maxAPIDBConns 与 resource-budget.json 的 go.apiMaxOpenConns 一致。
-	maxAPIDBConns = 32
-	// maxRequestBodyBytes 是 HTTP 请求体硬上限，与单次上传硬边界保持一致（1 GiB）。
-	// 普通 JSON 接口另有更小的处理器级上限。
-	maxRequestBodyBytes = 1 << 30
 	// minJWTSecretBytes 与 auth 包的密钥下限保持一致。
 	minJWTSecretBytes = 32
 	// maxUploadBytesLimit 是单次上传字节上限的硬边界：1 GiB。
@@ -40,19 +39,173 @@ const (
 	maxUploadSessionTTLHours = 168
 	// maxUploadCleanupIntervalMinutes 是分片会话过期清理间隔的硬边界：1 天。
 	maxUploadCleanupIntervalMinutes = 1440
+
+	// 网络绑定模式：loopback 保持原始单机安全边界，private/any 供组件分离与集群档位使用。
+	bindLoopback = "loopback"
+	bindPrivate  = "private"
+	bindAny      = "any"
 )
 
 // Config 是 API 进程的完整配置。
+// Profile 为空时等价于 l2，保证既有配置与调用方无需改动即可保持原始行为。
 type Config struct {
 	rest.RestConf
-	Database    DatabaseConf
-	Redis       RedisConf
-	Auth        AuthConf
-	App         AppConf
-	RateLimit   RateLimitConf
-	FileStorage FileStorageConf
-	Webhook     WebhookConf     `json:",optional"`
-	EventWorker EventWorkerConf `json:",optional"`
+	Profile       string            `json:",default=l2"`
+	Features      FeatureConf       `json:",optional"`
+	Network       NetworkConf       `json:",optional"`
+	Adapters      AdapterConf       `json:",optional"`
+	API           APIConf           `json:",optional"`
+	ObjectStorage ObjectStorageConf `json:",optional"`
+	Database      DatabaseConf
+	Redis         RedisConf
+	Auth          AuthConf
+	App           AppConf
+	RateLimit     RateLimitConf
+	FileStorage   FileStorageConf
+	Webhook       WebhookConf     `json:",optional"`
+	EventWorker   EventWorkerConf `json:",optional"`
+	I18n          I18nConf        `json:",optional"`
+}
+
+// I18nConf 描述多区域适配策略。
+// 语言标签遵循 BCP 47，时区必须使用 IANA TZDB 标识（不接受固定偏移量），
+// 二者与字符集策略彼此独立，禁止用一个 locale 字段互相推断。
+// 零值等价于「zh-CN + en、UTC」，保证既有配置与直接构造的调用方行为不变。
+type I18nConf struct {
+	// DefaultLanguage 是未匹配 Accept-Language 时的兜底语言。
+	DefaultLanguage string `json:",default=zh-CN"`
+	// SupportedLanguages 是已内置译文的语言标签；缺省为 zh-CN 与 en。
+	// 派生平台追加语言时，必须同时在 i18n.Default() 目录注册译文。
+	SupportedLanguages []string `json:",optional"`
+	// TimeZone 仅用于面向用户的展示；存储与传输始终为 UTC TIMESTAMPTZ。
+	TimeZone string `json:",default=UTC"`
+}
+
+// applyDefaults 填充零值，兼容 conf.Load 之外的直接构造路径（如单元测试）。
+func (c *I18nConf) applyDefaults() {
+	if c.DefaultLanguage == "" {
+		c.DefaultLanguage = i18n.DefaultLanguage
+	}
+	if len(c.SupportedLanguages) == 0 {
+		c.SupportedLanguages = []string{i18n.DefaultLanguage, "en"}
+	}
+	if c.TimeZone == "" {
+		c.TimeZone = i18n.DefaultTimeZone
+	}
+}
+
+// EffectiveI18n 返回填充默认值并校验后的多区域配置，供应用装配层使用。
+// 独立暴露是因为 conf.Load 的 default 标签对 optional 切片不生效，
+// 且直接构造 Config 的调用方（测试、派生平台）需要得到同样的确定性结果。
+func (c *Config) EffectiveI18n() (I18nConf, error) {
+	v := c.I18n
+	v.applyDefaults()
+	if err := v.validate(); err != nil {
+		return I18nConf{}, err
+	}
+	return v, nil
+}
+
+func (c I18nConf) validate() error {
+	if _, err := i18n.ParseTag(c.DefaultLanguage); err != nil {
+		return fmt.Errorf("I18n DefaultLanguage 非法: %w", err)
+	}
+	if len(c.SupportedLanguages) == 0 {
+		return fmt.Errorf("I18n SupportedLanguages 不能为空")
+	}
+	seen := map[string]bool{}
+	for _, lang := range c.SupportedLanguages {
+		tag, err := i18n.ParseTag(lang)
+		if err != nil {
+			return fmt.Errorf("I18n SupportedLanguages 含非法标签 %q: %w", lang, err)
+		}
+		if seen[tag] {
+			return fmt.Errorf("I18n SupportedLanguages 含重复标签 %q", lang)
+		}
+		seen[tag] = true
+	}
+	defaultTag, _ := i18n.ParseTag(c.DefaultLanguage)
+	if !seen[defaultTag] {
+		return fmt.Errorf("I18n SupportedLanguages 必须包含 DefaultLanguage %q", c.DefaultLanguage)
+	}
+	if _, err := i18n.ParseTimeZone(c.TimeZone); err != nil {
+		return fmt.Errorf("I18n TimeZone 非法: %w", err)
+	}
+	return nil
+}
+
+// FeatureConf 用指针区分「未设置（继承档位默认）」与「显式关闭」。
+type FeatureConf struct {
+	Registration  *bool `json:",optional"`
+	Files         *bool `json:",optional"`
+	ChunkedUpload *bool `json:",optional"`
+	Tasks         *bool `json:",optional"`
+	Events        *bool `json:",optional"`
+	Webhooks      *bool `json:",optional"`
+	Notifications *bool `json:",optional"`
+}
+
+// APIConf 承载「破坏性数据契约变更」的灰度开关。两项默认均为 false，
+// 保证既有配置无需改动即可保持 {code,message} 与宽松 JSON 解析的原有行为。
+// 启用前须按 ADR 完成客户端告知与逐端点验证，不得在现网一次性切换。
+type APIConf struct {
+	// ProblemDetails 启用 RFC 9457 application/problem+json 错误响应（B-01）。
+	ProblemDetails bool `json:",default=false"`
+	// StrictJSON 启用未知字段拒绝、空体区分与尾随数据检查（B-03）。
+	StrictJSON bool `json:",default=false"`
+}
+
+// ObjectStorageConf 描述 S3 兼容共享对象存储（Adapters.Storage=object）的连接参数。
+// 凭据不写入配置文件：只声明环境变量名，由应用装配时从受控进程环境读取，
+// 避免密钥进入版本库、配置模板或进程命令行。
+type ObjectStorageConf struct {
+	Endpoint           string `json:",optional"`
+	Region             string `json:",optional"`
+	Bucket             string `json:",optional"`
+	PathStyle          bool   `json:",default=true"`
+	TempDir            string `json:",optional"`
+	AccessKeyIDEnv     string `json:",default=AGGRELAY_OBJECT_ACCESS_KEY_ID"`
+	SecretAccessKeyEnv string `json:",default=AGGRELAY_OBJECT_SECRET_ACCESS_KEY"`
+}
+
+// ValidateObjectStorage 在共享对象存储档位下校验必填项，缺一项都在启动阶段明确失败。
+func (c ObjectStorageConf) ValidateObjectStorage() error {
+	// 固定校验顺序，保证错误信息稳定可断言，也便于运维按提示逐项补齐。
+	fields := []struct {
+		name  string
+		value string
+	}{
+		{"Endpoint", c.Endpoint},
+		{"Region", c.Region},
+		{"Bucket", c.Bucket},
+		{"AccessKeyIDEnv", c.AccessKeyIDEnv},
+		{"SecretAccessKeyEnv", c.SecretAccessKeyEnv},
+	}
+	for _, field := range fields {
+		if strings.TrimSpace(field.value) == "" {
+			return fmt.Errorf("ObjectStorage.%s 不能为空", field.name)
+		}
+	}
+	if !strings.HasPrefix(strings.ToLower(c.Endpoint), "https://") {
+		return fmt.Errorf("ObjectStorage.Endpoint 必须使用 https: %q", c.Endpoint)
+	}
+	return nil
+}
+
+// NetworkConf 控制监听地址与依赖地址的网络边界。
+// BindMode: loopback（默认，仅回环）| private（回环 + RFC1918）| any（任意合法主机）。
+type NetworkConf struct {
+	BindMode string `json:",default=loopback"`
+}
+
+// AdapterConf 声明可替换的适配器实现。
+// 取值受 validateAdapters 约束，未实现的适配器必须在启动阶段明确拒绝，不得静默退化为单机行为。
+type AdapterConf struct {
+	Storage           string `json:",default=local"`
+	Cache             string `json:",default=redis-single"`
+	Limiter           string `json:",default=redis"`
+	Database          string `json:",default=single"`
+	WorkerCoordinator string `json:",default=none"`
 }
 
 // DatabaseConf 描述 PostgreSQL（经 PgBouncer）连接与连接池参数。
@@ -68,20 +221,28 @@ type DatabaseConf struct {
 	ConnMaxLifetimeSeconds int    `json:",default=1800"`
 	ConnMaxIdleTimeSeconds int    `json:",default=300"`
 	ConnectTimeoutMs       int    `json:",default=3000"`
+	// 读副本为可选配置；未设置时读写都走主库。
+	ReadHost string `json:",optional"`
+	ReadPort int    `json:",optional"`
+	ReadName string `json:",optional"`
 
 	password string
 }
 
 // RedisConf 描述 Redis 客户端参数。
+// Mode: single | sentinel | cluster；Addrs 在 sentinel/cluster 模式下必填。
 type RedisConf struct {
-	Host           string `json:",default=127.0.0.1"`
-	Port           int    `json:",default=6379"`
-	Username       string `json:",default=aggrelay"`
-	PasswordEnv    string `json:",default=AGGRELAY_REDIS_PASSWORD"`
-	DialTimeoutMs  int    `json:",default=1000"`
-	ReadTimeoutMs  int    `json:",default=800"`
-	WriteTimeoutMs int    `json:",default=800"`
-	MaxConcurrent  int    `json:",default=64"`
+	Host           string   `json:",default=127.0.0.1"`
+	Port           int      `json:",default=6379"`
+	Username       string   `json:",default=aggrelay"`
+	PasswordEnv    string   `json:",default=AGGRELAY_REDIS_PASSWORD"`
+	DialTimeoutMs  int      `json:",default=1000"`
+	ReadTimeoutMs  int      `json:",default=800"`
+	WriteTimeoutMs int      `json:",default=800"`
+	MaxConcurrent  int      `json:",default=64"`
+	Mode           string   `json:",default=single"`
+	Addrs          []string `json:",optional"`
+	MasterName     string   `json:",optional"`
 
 	password string
 }
@@ -167,7 +328,11 @@ func LoadDatabase(path string) (DatabaseConf, error) {
 	if err := conf.Load(path, &c); err != nil {
 		return DatabaseConf{}, fmt.Errorf("加载配置失败: %w", err)
 	}
-	if err := c.Database.validate(); err != nil {
+	def, err := c.EffectiveProfile()
+	if err != nil {
+		return DatabaseConf{}, err
+	}
+	if err := c.Database.validate(c.allowRemoteDependencies(), def.Limits.APIDBMaxOpenConns); err != nil {
 		return DatabaseConf{}, err
 	}
 	password, err := lookupSecret(c.Database.PasswordEnv, "数据库")
@@ -178,27 +343,130 @@ func LoadDatabase(path string) (DatabaseConf, error) {
 	return c.Database, nil
 }
 
-// Validate 校验结构、取值范围和监听地址边界，不读取环境变量。
+// EffectiveProfile 返回当前档位定义；Profile 为空时等价于 l2。
+func (c *Config) EffectiveProfile() (profile.Definition, error) {
+	return profile.Get(c.Profile)
+}
+
+// EffectiveFeatures 在档位默认功能集上应用显式覆盖，并校验功能依赖。
+func (c *Config) EffectiveFeatures() (profile.Features, error) {
+	def, err := c.EffectiveProfile()
+	if err != nil {
+		return profile.Features{}, err
+	}
+	f := def.Features
+	apply := func(target *bool, override *bool) {
+		if override != nil {
+			*target = *override
+		}
+	}
+	apply(&f.Registration, c.Features.Registration)
+	apply(&f.Files, c.Features.Files)
+	apply(&f.ChunkedUpload, c.Features.ChunkedUpload)
+	apply(&f.Tasks, c.Features.Tasks)
+	apply(&f.Events, c.Features.Events)
+	apply(&f.Webhooks, c.Features.Webhooks)
+	apply(&f.Notifications, c.Features.Notifications)
+	if f.ChunkedUpload && !f.Files {
+		return profile.Features{}, fmt.Errorf("Features.ChunkedUpload 依赖 Features.Files，不能单独启用")
+	}
+	if f.Notifications && !f.Events {
+		return profile.Features{}, fmt.Errorf("Features.Notifications 依赖 Features.Events，不能单独启用")
+	}
+	return f, nil
+}
+
+// EffectiveAdapters 返回规范化并校验过的适配器选择。
+func (c *Config) EffectiveAdapters() (AdapterConf, error) {
+	norm := func(value, fallback string) string {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if value == "" {
+			return fallback
+		}
+		return value
+	}
+	a := AdapterConf{
+		Storage:           norm(c.Adapters.Storage, "local"),
+		Cache:             norm(c.Adapters.Cache, "redis-single"),
+		Limiter:           norm(c.Adapters.Limiter, "redis"),
+		Database:          norm(c.Adapters.Database, "single"),
+		WorkerCoordinator: norm(c.Adapters.WorkerCoordinator, "none"),
+	}
+	check := func(name, value string, allowed ...string) error {
+		for _, candidate := range allowed {
+			if value == candidate {
+				return nil
+			}
+		}
+		return fmt.Errorf("Adapters.%s 取值 %q 不受支持，可选: %s",
+			name, value, strings.Join(allowed, ", "))
+	}
+	if err := check("Storage", a.Storage, "local", "object"); err != nil {
+		return a, err
+	}
+	if err := check("Cache", a.Cache, "none", "redis-single", "redis-sentinel", "redis-cluster"); err != nil {
+		return a, err
+	}
+	if err := check("Limiter", a.Limiter, "local", "redis"); err != nil {
+		return a, err
+	}
+	if err := check("Database", a.Database, "single", "readwrite-split"); err != nil {
+		return a, err
+	}
+	if err := check("WorkerCoordinator", a.WorkerCoordinator, "none", "pg-advisory"); err != nil {
+		return a, err
+	}
+	if a.Cache == "none" && a.Limiter == "redis" {
+		return a, fmt.Errorf("Adapters.Cache=none 时 Adapters.Limiter 必须为 local")
+	}
+	if a.Database == "readwrite-split" &&
+		(strings.TrimSpace(c.Database.ReadHost) == "" || c.Database.ReadPort < 1) {
+		return a, fmt.Errorf("Adapters.Database=readwrite-split 时必须配置 Database.ReadHost 与 ReadPort")
+	}
+	return a, nil
+}
+
+// allowRemoteDependencies 决定数据库与 Redis 是否允许非回环地址。
+// L3/L4 档位自动放开；L1/L2 也可通过 Network.BindMode 显式放开。
+func (c *Config) allowRemoteDependencies() bool {
+	def, err := c.EffectiveProfile()
+	if err != nil {
+		return false
+	}
+	return def.AllowRemoteDependencies || c.Network.normalized() != bindLoopback
+}
+
+// Validate 校验结构、取值范围和网络边界，不读取环境变量。
+// 并发、连接数与请求体上限由当前档位 Limits 注入，空档位等价于原始 L2 预算；
+// 上传、分片、清理周期等业务硬边界仍由本包常量约束，与档位无关。
 func (c *Config) Validate() error {
-	if !isLoopbackHost(c.Host) {
-		return fmt.Errorf("HTTP Host 必须为回环地址，当前为 %q", c.Host)
+	def, err := c.EffectiveProfile()
+	if err != nil {
+		return err
+	}
+	limits := def.Limits
+	if err := c.validateHTTPHost(); err != nil {
+		return err
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("HTTP Port 超出范围: %d", c.Port)
 	}
-	if c.MaxConns < 1 || c.MaxConns > maxHTTPConns {
-		return fmt.Errorf("HTTP MaxConns 必须在 1..%d 之间，当前为 %d", maxHTTPConns, c.MaxConns)
+	if c.MaxConns < 1 || c.MaxConns > limits.HTTPMaxConns {
+		return fmt.Errorf("HTTP MaxConns 必须在 1..%d 之间（档位 %s），当前为 %d",
+			limits.HTTPMaxConns, def.Name, c.MaxConns)
 	}
-	if c.MaxBytes < 1 || c.MaxBytes > maxRequestBodyBytes {
-		return fmt.Errorf("HTTP MaxBytes 必须在 1..%d 之间，当前为 %d", maxRequestBodyBytes, c.MaxBytes)
+	if c.MaxBytes < 1 || c.MaxBytes > limits.MaxRequestBodyBytes {
+		return fmt.Errorf("HTTP MaxBytes 必须在 1..%d 之间，当前为 %d", limits.MaxRequestBodyBytes, c.MaxBytes)
 	}
-	if c.Timeout < 1000 || c.Timeout > 30000 {
-		return fmt.Errorf("HTTP Timeout 必须在 1000..30000 毫秒之间，当前为 %d", c.Timeout)
+	if c.Timeout < 1000 || c.Timeout > int64(limits.HTTPTimeoutMaxMs) {
+		return fmt.Errorf("HTTP Timeout 必须在 1000..%d 毫秒之间（档位 %s），当前为 %d",
+			limits.HTTPTimeoutMaxMs, def.Name, c.Timeout)
 	}
-	if err := c.Database.validate(); err != nil {
+	allowRemote := c.allowRemoteDependencies()
+	if err := c.Database.validate(allowRemote, limits.APIDBMaxOpenConns); err != nil {
 		return err
 	}
-	if err := c.Redis.validate(); err != nil {
+	if err := c.Redis.validate(allowRemote, limits.RedisMaxConcurrent); err != nil {
 		return err
 	}
 	if err := c.Auth.validate(); err != nil {
@@ -213,8 +481,18 @@ func (c *Config) Validate() error {
 	if err := c.Webhook.validate(); err != nil {
 		return err
 	}
+	if _, err := c.EffectiveFeatures(); err != nil {
+		return err
+	}
+	if _, err := c.EffectiveAdapters(); err != nil {
+		return err
+	}
 	c.EventWorker.applyDefaults()
 	if err := c.EventWorker.validate(); err != nil {
+		return err
+	}
+	c.I18n.applyDefaults()
+	if err := c.I18n.validate(); err != nil {
 		return err
 	}
 	// 原生 MaxBytes 中间件先于路由处理器执行，小于上传上限时会让大文件在业务校验前被拒。
@@ -222,12 +500,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("HTTP MaxBytes（%d）不能小于 FileStorage MaxUploadBytes（%d），否则上传会被框架提前拒绝",
 			c.MaxBytes, c.FileStorage.MaxUploadBytes)
 	}
-	return c.App.validate()
+	return c.App.validate(limits.MaxInFlight)
 }
 
-func (d DatabaseConf) validate() error {
-	if !isLoopbackHost(d.Host) {
-		return fmt.Errorf("数据库 Host 必须为回环地址，当前为 %q", d.Host)
+func (d DatabaseConf) validate(allowRemote bool, maxOpen int) error {
+	if err := validateDependencyHost(d.Host, "数据库", allowRemote); err != nil {
+		return err
 	}
 	if d.Port < 1 || d.Port > 65535 {
 		return fmt.Errorf("数据库 Port 超出范围: %d", d.Port)
@@ -240,8 +518,8 @@ func (d DatabaseConf) validate() error {
 	default:
 		return fmt.Errorf("数据库 SSLMode 不受支持: %q", d.SSLMode)
 	}
-	if d.MaxOpenConns < 1 || d.MaxOpenConns > maxAPIDBConns {
-		return fmt.Errorf("数据库 MaxOpenConns 必须在 1..%d 之间，当前为 %d", maxAPIDBConns, d.MaxOpenConns)
+	if d.MaxOpenConns < 1 || d.MaxOpenConns > maxOpen {
+		return fmt.Errorf("数据库 MaxOpenConns 必须在 1..%d 之间，当前为 %d", maxOpen, d.MaxOpenConns)
 	}
 	if d.MaxIdleConns < 0 || d.MaxIdleConns > d.MaxOpenConns {
 		return fmt.Errorf("数据库 MaxIdleConns 必须在 0..MaxOpenConns 之间")
@@ -258,15 +536,41 @@ func (d DatabaseConf) validate() error {
 	return nil
 }
 
-func (r RedisConf) validate() error {
-	if !isLoopbackHost(r.Host) {
-		return fmt.Errorf("Redis Host 必须为回环地址，当前为 %q", r.Host)
+func (r RedisConf) validate(allowRemote bool, maxConcurrent int) error {
+	mode := r.normalizedMode()
+	switch mode {
+	case "single":
+		if err := validateDependencyHost(r.Host, "Redis", allowRemote); err != nil {
+			return err
+		}
+	case "sentinel", "cluster":
+		if len(r.Addrs) == 0 {
+			return fmt.Errorf("Redis Mode=%s 时必须提供 Addrs", mode)
+		}
+		for _, addr := range r.Addrs {
+			host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+			if err != nil {
+				return fmt.Errorf("Redis Addrs 元素 %q 必须是 host:port 形式: %w", addr, err)
+			}
+			if allowRemote {
+				if !validEndpointHost(host) {
+					return fmt.Errorf("Redis Addrs 元素 %q 主机不合法", addr)
+				}
+			} else if !isLoopbackHost(host) {
+				return fmt.Errorf("Redis Addrs 元素 %q 必须为回环地址（当前档位不允许远程依赖）", addr)
+			}
+		}
+	default:
+		return fmt.Errorf("Redis Mode %q 不受支持，可选: single, sentinel, cluster", mode)
+	}
+	if mode == "sentinel" && strings.TrimSpace(r.MasterName) == "" {
+		return fmt.Errorf("Redis Mode=sentinel 时必须提供 MasterName")
 	}
 	if r.Port < 1 || r.Port > 65535 {
 		return fmt.Errorf("Redis Port 超出范围: %d", r.Port)
 	}
-	if r.MaxConcurrent < 1 || r.MaxConcurrent > 64 {
-		return fmt.Errorf("Redis MaxConcurrent 必须在 1..64 之间，当前为 %d", r.MaxConcurrent)
+	if r.MaxConcurrent < 1 || r.MaxConcurrent > maxConcurrent {
+		return fmt.Errorf("Redis MaxConcurrent 必须在 1..%d 之间，当前为 %d", maxConcurrent, r.MaxConcurrent)
 	}
 	for name, value := range map[string]int{
 		"DialTimeoutMs":  r.DialTimeoutMs,
@@ -280,7 +584,7 @@ func (r RedisConf) validate() error {
 	return nil
 }
 
-func (a AppConf) validate() error {
+func (a AppConf) validate(maxInFlight int) error {
 	if a.ReadHeaderTimeoutMs < 1000 || a.ReadHeaderTimeoutMs > 10000 {
 		return fmt.Errorf("App ReadHeaderTimeoutMs 必须在 1000..10000 之间")
 	}
@@ -293,8 +597,8 @@ func (a AppConf) validate() error {
 	if a.ShutdownTimeoutMs < 5000 || a.ShutdownTimeoutMs > 60000 {
 		return fmt.Errorf("App ShutdownTimeoutMs 必须在 5000..60000 之间")
 	}
-	if a.MaxInFlight < 1 || a.MaxInFlight > maxHTTPConns {
-		return fmt.Errorf("App MaxInFlight 必须在 1..%d 之间，当前为 %d", maxHTTPConns, a.MaxInFlight)
+	if a.MaxInFlight < 1 || a.MaxInFlight > maxInFlight {
+		return fmt.Errorf("App MaxInFlight 必须在 1..%d 之间，当前为 %d", maxInFlight, a.MaxInFlight)
 	}
 	return nil
 }
@@ -448,11 +752,18 @@ func (c *Config) resolveSecrets() error {
 	}
 	c.Database.password = password
 
-	password, err = lookupSecret(c.Redis.PasswordEnv, "Redis")
+	adapters, err := c.EffectiveAdapters()
 	if err != nil {
 		return err
 	}
-	c.Redis.password = password
+	// Cache=none 时根本不会创建 Redis 客户端，不应再要求 Redis 密码环境变量。
+	if adapters.Cache != "none" {
+		password, err = lookupSecret(c.Redis.PasswordEnv, "Redis")
+		if err != nil {
+			return err
+		}
+		c.Redis.password = password
+	}
 
 	jwtSecret, err := lookupSecret(c.Auth.JWTSecretEnv, "JWT")
 	if err != nil {
@@ -608,6 +919,135 @@ func (w WebhookConf) secretEnvName() string {
 		return "AGGRELAY_WEBHOOK_SECRET"
 	}
 	return strings.TrimSpace(w.SecretEnv)
+}
+
+// normalized 返回规范化的网络绑定模式；空值等价于 loopback。
+func (n NetworkConf) normalized() string {
+	mode := strings.ToLower(strings.TrimSpace(n.BindMode))
+	if mode == "" {
+		return bindLoopback
+	}
+	return mode
+}
+
+// normalizedMode 返回规范化的 Redis 部署模式；空值等价于 single。
+func (r RedisConf) normalizedMode() string {
+	mode := strings.ToLower(strings.TrimSpace(r.Mode))
+	if mode == "" {
+		return "single"
+	}
+	return mode
+}
+
+// Addresses 返回 Redis 节点地址列表；single 模式使用 Host:Port。
+func (r RedisConf) Addresses() []string {
+	if r.normalizedMode() != "single" && len(r.Addrs) > 0 {
+		out := make([]string, 0, len(r.Addrs))
+		for _, addr := range r.Addrs {
+			out = append(out, strings.TrimSpace(addr))
+		}
+		return out
+	}
+	return []string{r.Addr()}
+}
+
+// ReadDSN 构造读副本连接串；未配置读副本时返回空串，由调用方回退主库。
+func (d DatabaseConf) ReadDSN() string {
+	if strings.TrimSpace(d.ReadHost) == "" || d.ReadPort < 1 {
+		return ""
+	}
+	name := strings.TrimSpace(d.ReadName)
+	if name == "" {
+		name = d.Name
+	}
+	u := &url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(d.ReadHost, strconv.Itoa(d.ReadPort)),
+		Path:   "/" + name,
+	}
+	if d.password == "" {
+		u.User = url.User(d.User)
+	} else {
+		u.User = url.UserPassword(d.User, d.password)
+	}
+	query := url.Values{}
+	query.Set("sslmode", d.SSLMode)
+	query.Set("connect_timeout", strconv.Itoa(int(math.Ceil(float64(d.ConnectTimeoutMs)/1000))))
+	query.Set("default_query_exec_mode", "exec")
+	query.Set("application_name", "aggrelay-api-reader")
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+// validateHTTPHost 按 Network.BindMode 校验 HTTP 监听地址。
+func (c *Config) validateHTTPHost() error {
+	mode := c.Network.normalized()
+	switch mode {
+	case bindLoopback:
+		if !isLoopbackHost(c.Host) {
+			return fmt.Errorf("HTTP Host 必须为回环地址，当前为 %q（可通过 Network.BindMode 放开）", c.Host)
+		}
+	case bindPrivate:
+		if !isLoopbackHost(c.Host) && !isPrivateHost(c.Host) {
+			return fmt.Errorf("HTTP Host 在 private 模式下必须为回环或 RFC1918 地址，当前为 %q", c.Host)
+		}
+	case bindAny:
+		if !validEndpointHost(c.Host) {
+			return fmt.Errorf("HTTP Host 不是合法主机地址: %q", c.Host)
+		}
+	default:
+		return fmt.Errorf("Network.BindMode %q 不受支持，可选: loopback, private, any", mode)
+	}
+	return nil
+}
+
+// validateDependencyHost 校验数据库与 Redis 的地址边界。
+func validateDependencyHost(host, subject string, allowRemote bool) error {
+	if !allowRemote {
+		if !isLoopbackHost(host) {
+			return fmt.Errorf("%s Host 必须为回环地址，当前为 %q（可通过档位或 Network.BindMode 放开）",
+				subject, host)
+		}
+		return nil
+	}
+	if !validEndpointHost(host) {
+		return fmt.Errorf("%s Host 不是合法主机地址: %q", subject, host)
+	}
+	return nil
+}
+
+// validEndpointHost 接受 IPv4/IPv6 字面量与 DNS 主机名。
+func validEndpointHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return true
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+				(c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isPrivateHost 判断是否为 RFC1918/ULA 私有地址或通配监听地址。
+func isPrivateHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "0.0.0.0" || h == "::" || h == "[::]" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsPrivate()
 }
 
 func isLoopbackHost(host string) bool {

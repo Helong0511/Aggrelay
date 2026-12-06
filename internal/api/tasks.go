@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -139,7 +138,7 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxTaskBodyBytes)
 	var req createTaskRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httpx.DecodeBody(w, r, maxTaskBodyBytes, &req); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "请求体超过上限")
@@ -177,6 +176,11 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
 		return
 	}
+	fp := listCursorFingerprint("tasks", claims.TenantID, claims.UserID, listQueryFilters(r)...)
+	if err := assertListCursorBinding(r, fp); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "分页游标与当前查询条件不匹配")
+		return
+	}
 	limit, status, title, after, afterID, err := parseTaskListQuery(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request",
@@ -207,7 +211,7 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 	nextCursor := ""
 	if hasMore && len(tasks) > 0 {
 		last := tasks[len(tasks)-1]
-		nextCursor = encodeListCursor(last.CreatedAt, last.ID)
+		nextCursor = encodeListCursor(last.CreatedAt, last.ID, fp)
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -269,7 +273,7 @@ func (h *TaskHandler) SubmitReceipt(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxTaskBodyBytes)
 	var req submitReceiptRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httpx.DecodeBody(w, r, maxTaskBodyBytes, &req); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "请求体超过上限")
@@ -365,7 +369,7 @@ func (h *TaskHandler) record(r *http.Request, tenantID, userID, action, result, 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,

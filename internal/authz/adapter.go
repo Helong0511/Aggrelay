@@ -63,6 +63,8 @@ func (a *SQLAdapter) LoadPolicy(m model.Model) error {
 	return nil
 }
 
+// SavePolicy 在单个事务内「清空 + 重写」全部策略，保证并发读者不会看到半套策略。
+// 失败路径依靠 defer Rollback 回滚已写入的行，Commit 成功后的 Rollback 无副作用。
 func (a *SQLAdapter) SavePolicy(m model.Model) error {
 	ctx := context.Background()
 	tx, err := a.db.BeginTx(ctx, nil)

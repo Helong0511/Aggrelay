@@ -15,6 +15,11 @@ import (
 
 const requestIDHeader = "X-Request-Id"
 
+// permissionsPolicy 与 Nginx 静态资源入口的 Permissions-Policy 保持逐字一致。
+// unload=() 对齐 Chrome 115 起对 unload 事件的弃用方向：unload 与 bfcache 不兼容，
+// 在移动端浏览器上尤其不可靠，项目生命周期逻辑统一使用 pagehide / visibilitychange。
+const permissionsPolicy = "unload=(), geolocation=(), camera=(), microphone=(), usb=(), payment=()"
+
 type contextKey string
 
 const requestIDKey contextKey = "requestID"
@@ -99,6 +104,7 @@ func SecurityHeaders(next http.HandlerFunc) http.HandlerFunc {
 		header.Set("X-Frame-Options", "DENY")
 		header.Set("Referrer-Policy", "no-referrer")
 		header.Set("Cache-Control", "no-store")
+		header.Set("Permissions-Policy", permissionsPolicy)
 		next(w, r)
 	}
 }

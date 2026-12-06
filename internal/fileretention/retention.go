@@ -12,6 +12,7 @@ import (
 
 	"aggrelay/internal/audit"
 	"aggrelay/internal/filemeta"
+	"aggrelay/internal/httpx"
 	"aggrelay/internal/storage"
 )
 
@@ -174,7 +175,7 @@ func recordPurge(ctx context.Context, recorder audit.Recorder, f *filemeta.Purge
 	if recorder == nil {
 		return
 	}
-	auditCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	auditCtx, cancel := httpx.DetachedFrom(ctx, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID: f.TenantID,

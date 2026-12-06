@@ -738,7 +738,7 @@ func (h *UploadHandler) cleanupObject(ctx context.Context, key string) {
 
 // completeClaim 用独立超时写回分片幂等结果。
 func (h *UploadHandler) completeClaim(r *http.Request, id string, status int, contentType string, body []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), finishTimeout)
+	ctx, cancel := httpx.DetachedContext(r, finishTimeout)
 	defer cancel()
 	if err := h.idempotency.Complete(ctx, id, status, contentType, body, h.now().Add(h.retention)); err != nil {
 		logx.WithContext(r.Context()).Errorf("写回分片幂等结果失败: %v", err)
@@ -759,7 +759,7 @@ func (h *UploadHandler) recordIdempotencyConflict(r *http.Request, claims *auth.
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,
@@ -782,7 +782,7 @@ func (h *UploadHandler) recordUploadAudit(r *http.Request, claims *auth.Claims, 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,

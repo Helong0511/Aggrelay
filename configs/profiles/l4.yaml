@@ -1,0 +1,94 @@
+# L4 集群档：多 Nginx / 多 Go 实例 / Redis Cluster / PostgreSQL 读写分离。
+# 单个应用节点的预算见 configs/resource-budget.json 的 profiles.l4。
+# 注意：共享对象存储（Storage=object）与后台任务选主（WorkerCoordinator=pg-advisory）
+#       尚未实现（S4），因此本档位仍使用本地文件目录，多实例部署前必须接入共享存储。
+#       当前配置仅用于验证「参数、网络边界、集群客户端、读写分离路由」是否生效。
+
+Name: aggrelay-api
+Host: 0.0.0.0
+Port: 8080
+Mode: pro
+Timeout: 120000
+MaxConns: 512
+MaxBytes: 104857600
+CpuThreshold: 900
+
+Profile: l4
+
+Network:
+  BindMode: any
+
+Adapters:
+  Storage: local
+  Cache: redis-cluster
+  Limiter: redis
+  Database: readwrite-split
+  WorkerCoordinator: none
+
+Log:
+  Level: info
+  Mode: console
+  Encoding: json
+
+Database:
+  Host: pg-primary.internal.example
+  Port: 6432
+  Name: aggrelay
+  User: aggrelay_api
+  PasswordEnv: AGGRELAY_DB_PASSWORD
+  SSLMode: verify-full
+  MaxOpenConns: 96
+  MaxIdleConns: 48
+  ConnMaxLifetimeSeconds: 1800
+  ConnMaxIdleTimeSeconds: 300
+  ConnectTimeoutMs: 3000
+  ReadHost: pg-replica.internal.example
+  ReadPort: 6432
+  ReadName: aggrelay
+
+Redis:
+  Host: 127.0.0.1
+  Port: 6379
+  Username: aggrelay
+  PasswordEnv: AGGRELAY_REDIS_PASSWORD
+  Mode: cluster
+  MasterName: ""
+  Addrs:
+    - redis-1.internal.example:6379
+    - redis-2.internal.example:6379
+    - redis-3.internal.example:6379
+  DialTimeoutMs: 1000
+  ReadTimeoutMs: 800
+  WriteTimeoutMs: 800
+  MaxConcurrent: 128
+
+App:
+  ReadHeaderTimeoutMs: 5000
+  IdleTimeoutMs: 60000
+  MaxHeaderBytes: 32768
+  ShutdownTimeoutMs: 25000
+  MaxInFlight: 512
+
+Auth:
+  JWTSecretEnv: AGGRELAY_JWT_SECRET
+  JWTIssuer: aggrelay-api
+  JWTAudience: aggrelay-web
+  JWTTTLMinutes: 60
+
+RateLimit:
+  LoginPerSecond: 5
+  LoginBurst: 10
+  MaxKeys: 10000
+
+FileStorage:
+  RootDir: ./data/files
+  MaxUploadBytes: 104857600
+  PurgeRetentionHours: 168
+  PurgeIntervalMinutes: 60
+  ChunkSizeBytes: 8388608
+  UploadSessionTTLHours: 24
+  UploadCleanupIntervalMinutes: 60
+
+Webhook:
+  SecretEnv: AGGRELAY_WEBHOOK_SECRET
+  TimestampToleranceSeconds: 300

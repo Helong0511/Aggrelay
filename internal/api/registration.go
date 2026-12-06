@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -85,7 +84,7 @@ type registerResponse struct {
 func (h *RegistrationHandler) Register(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRegisterBodyBytes)
 	var req registerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httpx.DecodeBody(w, r, maxRegisterBodyBytes, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
 		return
 	}
@@ -213,6 +212,11 @@ func (h *RegistrationHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "status 取值不合法")
 		return
 	}
+	fp := listCursorFingerprint("registrations", claims.TenantID, claims.UserID, listQueryFilters(r)...)
+	if err := assertListCursorBinding(r, fp); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "分页游标与当前查询条件不匹配")
+		return
+	}
 	limit := 0
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -279,7 +283,7 @@ func (h *RegistrationHandler) List(w http.ResponseWriter, r *http.Request) {
 	nextCursor := ""
 	if hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		nextCursor = encodeListCursor(last.SubmittedAt, last.ID)
+		nextCursor = encodeListCursor(last.SubmittedAt, last.ID, fp)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, registrationListResponse{Items: views, Limit: effectiveLimit, NextCursor: nextCursor})
@@ -394,7 +398,7 @@ func (h *RegistrationHandler) record(r *http.Request, tenantID, userID, action, 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,
@@ -415,7 +419,7 @@ func (h *RegistrationHandler) record(r *http.Request, tenantID, userID, action, 
 // decodeOptionalJSON 允许空请求体，非空时必须是合法 JSON。
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRegisterBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+	if err := httpx.DecodeBody(w, r, maxRegisterBodyBytes, dst); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, httpx.ErrEmptyBody) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
 		return false
 	}

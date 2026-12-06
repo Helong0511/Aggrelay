@@ -92,6 +92,11 @@ func (h *EventHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
 		return
 	}
+	fp := listCursorFingerprint("events", claims.TenantID, claims.UserID, listQueryFilters(r)...)
+	if err := assertListCursorBinding(r, fp); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "分页游标与当前查询条件不匹配")
+		return
+	}
 	limit, status, after, afterID, err := parseEventListQuery(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request",
@@ -121,7 +126,7 @@ func (h *EventHandler) List(w http.ResponseWriter, r *http.Request) {
 	nextCursor := ""
 	if hasMore && len(events) > 0 {
 		last := events[len(events)-1]
-		nextCursor = encodeListCursor(last.CreatedAt, last.ID)
+		nextCursor = encodeListCursor(last.CreatedAt, last.ID, fp)
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -171,7 +176,7 @@ func (h *EventHandler) record(r *http.Request, tenantID, userID, result, reason 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	entry := audit.Event{
 		TenantID:  tenantID,

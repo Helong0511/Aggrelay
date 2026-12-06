@@ -1,0 +1,76 @@
+-- ============================================================================
+-- S4/L4 大表分区迁移模板 —— 目标 PostgreSQL 16
+-- 【模板文件，不可直接执行】：.sql.example 不会被迁移执行器扫描。
+-- 复制前必须按目标表结构、数据量和停机窗口逐条改写，并在演练环境完整回放。
+--
+-- 适用信号：单表行数/体积超过整机资源预算的阈值、按时间范围的清理与归档变慢、
+--           或索引维护窗口超出可接受范围。分区不能替代索引设计与归档策略。
+--
+-- 设计口径：一级按 tenant_id HASH 打散租户热点，二级按 created_at RANGE 按月切分，
+--           使「同一租户 + 时间范围」的常见查询能同时裁剪两级分区。
+--           分区键必须出现在所有唯一约束中，因此主键扩展为 (id, tenant_id, created_at)。
+--           跨分区的唯一性由数据库保证的范围有限，业务唯一键需额外评审。
+--
+-- 前提：
+--   1. 已有全量备份并验证可恢复；已记录 RPO/RTO 与回滚脚本。
+--   2. 所有时间列为 TIMESTAMPTZ，数据库时区为 UTC，边界按 UTC 划分（避免 DST 歧义）。
+--   3. 应用已支持双写或已安排停机窗口；迁移期间不得有多实例并发写同一批数据。
+--   4. 共享对象存储与后台任务选主已就绪，避免多实例重复执行归档。
+-- ============================================================================
+
+-- 步骤 0：演练环境先核对原表定义、索引、外键与触发器，逐项搬迁。
+--   \d+ audit_logs
+--   SELECT count(*), min(created_at), max(created_at) FROM audit_logs;
+
+-- 步骤 1：创建分区父表（列定义须与原表逐列一致；此处仅示意核心列）。
+-- CREATE TABLE audit_logs_partitioned (
+--     id          UUID        NOT NULL,
+--     tenant_id   UUID        NOT NULL,
+--     action      TEXT        NOT NULL,
+--     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+--     CONSTRAINT audit_logs_partitioned_pkey PRIMARY KEY (id, tenant_id, created_at)
+-- ) PARTITION BY HASH (tenant_id);
+
+-- 步骤 2：一级 HASH 分区（示例模数 8，仅列出 2 个；其余由受控脚本按同一规则生成）。
+-- CREATE TABLE audit_logs_p0 PARTITION OF audit_logs_partitioned
+--     FOR VALUES WITH (MODULUS 8, REMAINDER 0) PARTITION BY RANGE (created_at);
+-- CREATE TABLE audit_logs_p1 PARTITION OF audit_logs_partitioned
+--     FOR VALUES WITH (MODULUS 8, REMAINDER 1) PARTITION BY RANGE (created_at);
+
+-- 步骤 3：二级 RANGE 月分区，边界一律使用 UTC 绝对时间。
+-- CREATE TABLE audit_logs_p0_202601 PARTITION OF audit_logs_p0
+--     FOR VALUES FROM ('2026-01-01T00:00:00Z') TO ('2026-02-01T00:00:00Z');
+-- CREATE TABLE audit_logs_p0_202602 PARTITION OF audit_logs_p0
+--     FOR VALUES FROM ('2026-02-01T00:00:00Z') TO ('2026-03-01T00:00:00Z');
+-- 必须预先创建「未来至少 3 个月」的分区，或部署定时建分区任务；
+-- 否则跨月写入会因无匹配分区直接报错（这是运维事故高发点）。
+
+-- 步骤 4：索引、约束与权限按原表逐项重建（分区父表上的索引会自动传播到子分区）。
+-- CREATE INDEX audit_logs_partitioned_tenant_created_idx
+--     ON audit_logs_partitioned (tenant_id, created_at DESC);
+-- ALTER TABLE audit_logs_partitioned ENABLE ROW LEVEL SECURITY;  -- 如原表启用了 RLS
+
+-- 步骤 5：回填与切换（二选一）。
+--   (a) 停机窗口：锁表 -> INSERT INTO ... SELECT -> 校验行数与抽样摘要 -> 事务内 RENAME。
+--   (b) 不停机：应用双写新表 + 增量追平 + 触发器捕获切换期间的写入，最后短锁切换。
+-- BEGIN;
+--   LOCK TABLE audit_logs IN ACCESS EXCLUSIVE MODE;
+--   INSERT INTO audit_logs_partitioned (id, tenant_id, action, created_at)
+--       SELECT id, tenant_id, action, created_at FROM audit_logs;
+--   -- 校验：行数一致、min/max(created_at) 一致、抽样 SHA-256 摘要一致。
+--   ALTER TABLE audit_logs RENAME TO audit_logs_retired;
+--   ALTER TABLE audit_logs_partitioned RENAME TO audit_logs;
+-- COMMIT;
+-- 切换后保留 audit_logs_retired 至少一个备份周期，确认无回退需求后再按变更流程清理。
+
+-- 步骤 6：切换后验证（必须留下证据，不得只凭 DDL 执行成功就宣称完成）。
+--   EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM audit_logs
+--     WHERE tenant_id = $1 AND created_at >= $2 AND created_at < $3;  -- 应出现分区裁剪
+--   观察 PgBouncer 连接数、慢查询、autovacuum 与分区数量增长。
+--
+-- 回滚：把 audit_logs RENAME 回 audit_logs_partitioned，再把 audit_logs_retired
+--       改回 audit_logs；仅在确认切换后无新写入时可直接使用，否则需反向增量追平。
+--
+-- 未验证边界：本模板未在真实 PostgreSQL 16 上执行，未做数据量与锁等待压测，
+--             也未验证与 PgBouncer transaction pooling 组合下的行为。
+-- ============================================================================

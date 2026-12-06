@@ -1,7 +1,9 @@
-// Package fileretention 的磁盘对账：比对 files 表与磁盘正式对象，
+package fileretention
+
+// 本文件实现磁盘对账：比对 files 表与磁盘正式对象，
 // 清理无元数据引用且超过宽限期的孤儿对象，并统计元数据指向缺失对象的数量。
 // 对账只删除磁盘孤儿对象，绝不删除元数据，避免挂载异常导致误删用户数据。
-package fileretention
+// 包级说明统一放在 retention.go，避免 go doc 拼接出重复的包文档。
 
 import (
 	"context"
@@ -13,6 +15,7 @@ import (
 
 	"aggrelay/internal/audit"
 	"aggrelay/internal/filemeta"
+	"aggrelay/internal/httpx"
 )
 
 const (
@@ -158,7 +161,7 @@ func recordOrphanPurge(ctx context.Context, recorder audit.Recorder, key string)
 	if tenantID == "" {
 		return
 	}
-	auditCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	auditCtx, cancel := httpx.DetachedFrom(ctx, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID: tenantID,

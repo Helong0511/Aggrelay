@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -67,7 +66,7 @@ func (h *CreateUserHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxCreateUserBodyBytes)
 	var req createUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httpx.DecodeBody(w, r, maxCreateUserBodyBytes, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
 		return
 	}
@@ -125,7 +124,7 @@ func (h *CreateUserHandler) record(r *http.Request, tenantID, userID, result, re
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,
@@ -182,6 +181,11 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
 		return
 	}
+	fp := listCursorFingerprint("users", claims.TenantID, claims.UserID, listQueryFilters(r)...)
+	if err := assertListCursorBinding(r, fp); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "分页游标与当前查询条件不匹配")
+		return
+	}
 	query := r.URL.Query()
 	limit := defaultUserListLimit
 	if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
@@ -233,7 +237,7 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	nextCursor := ""
 	if hasMore && len(items) > 0 {
-		nextCursor = encodeListCursor(items[len(items)-1].CreatedAt, items[len(items)-1].ID)
+		nextCursor = encodeListCursor(items[len(items)-1].CreatedAt, items[len(items)-1].ID, fp)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, userListResponse{Items: views, Limit: limit, NextCursor: nextCursor})

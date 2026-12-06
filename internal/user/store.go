@@ -17,8 +17,9 @@ import (
 const (
 	// StatusActive 是允许登录的唯一用户状态。
 	StatusActive = "active"
-	// MinUsernameLength 与 MaxUsernameLength 是用户名字节长度边界。
+	// MinUsernameLength 是用户名字节长度下限。
 	MinUsernameLength = 3
+	// MaxUsernameLength 是用户名字节长度上限。
 	MaxUsernameLength = 128
 	// MaxListLimit 是用户列表单页条数硬上限。
 	MaxListLimit = 500

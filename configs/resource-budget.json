@@ -140,5 +140,91 @@
         "localBackups": 10,
         "logsAndMetrics": 5,
         "unallocatedSafetyReserve": 20
+    },
+    "profiles": {
+        "l1": {
+            "description": "极简单机：2 核 4G，Go + 本地 PostgreSQL + Nginx，裁掉 PgBouncer 与 Redis",
+            "target": { "cpuCores": 2, "memoryMiB": 4096, "diskGB": 60 },
+            "hostReserveMiB": 768,
+            "serviceMemoryMaxMiB": 2176,
+            "services": {
+                "postgresql": { "memoryMaxMiB": 1024 },
+                "go": { "memoryMaxMiB": 768 },
+                "nginx": { "memoryMaxMiB": 128 },
+                "observability": { "memoryMaxMiB": 128 },
+                "maintenance": { "memoryMaxMiB": 128 }
+            },
+            "go": { "goMaxProcs": 2, "goMemLimitMiB": 384, "apiMaxOpenConns": 12 },
+            "redis": { "enabled": false },
+            "pgbouncer": { "enabled": false },
+            "topology": ["nginx", "go-api", "postgresql"],
+            "features": {
+                "registration": true, "files": true, "chunkedUpload": false,
+                "tasks": false, "events": false, "webhooks": false, "notifications": false
+            }
+        },
+        "l2": {
+            "description": "标准单机：4 核 8G，全部组件同机部署（项目原始基线）",
+            "target": { "cpuCores": 4, "memoryMiB": 8192, "diskGB": 100 },
+            "hostReserveMiB": 1792,
+            "serviceMemoryMaxMiB": 6400,
+            "services": {
+                "postgresql": { "memoryMaxMiB": 2560 },
+                "redis": { "memoryMaxMiB": 1024 },
+                "go": { "memoryMaxMiB": 1536 },
+                "pgbouncer": { "memoryMaxMiB": 192 },
+                "nginx": { "memoryMaxMiB": 192 },
+                "observability": { "memoryMaxMiB": 384 },
+                "maintenance": { "memoryMaxMiB": 512 }
+            },
+            "go": { "goMaxProcs": 4, "goMemLimitMiB": 1024, "apiMaxOpenConns": 32 },
+            "redis": { "enabled": true, "mode": "single" },
+            "pgbouncer": { "enabled": true },
+            "topology": ["nginx", "go-api", "pgbouncer", "postgresql", "redis"],
+            "features": {
+                "registration": true, "files": true, "chunkedUpload": true,
+                "tasks": true, "events": true, "webhooks": true, "notifications": true
+            }
+        },
+        "l3": {
+            "description": "高性能：组件分离到独立主机，参数放大；预算按单个应用节点计算",
+            "target": { "cpuCores": 16, "memoryMiB": 32768, "diskGB": 500 },
+            "hostReserveMiB": 4096,
+            "serviceMemoryMaxMiB": 10752,
+            "services": {
+                "go": { "memoryMaxMiB": 8192 },
+                "nginx": { "memoryMaxMiB": 512 },
+                "observability": { "memoryMaxMiB": 1024 },
+                "maintenance": { "memoryMaxMiB": 1024 }
+            },
+            "go": { "goMaxProcs": 16, "goMemLimitMiB": 4096, "apiMaxOpenConns": 96 },
+            "redis": { "enabled": true, "mode": "single", "external": true },
+            "pgbouncer": { "enabled": true, "external": true },
+            "topology": ["nginx", "go-api", "postgresql-external", "redis-external"],
+            "features": {
+                "registration": true, "files": true, "chunkedUpload": true,
+                "tasks": true, "events": true, "webhooks": true, "notifications": true
+            }
+        },
+        "l4": {
+            "description": "集群：多 Nginx / 多 Go 实例 / Redis 集群 / PG 读写分离 / 共享对象存储；预算按单个应用节点计算",
+            "target": { "cpuCores": 16, "memoryMiB": 32768, "diskGB": 1000 },
+            "hostReserveMiB": 4096,
+            "serviceMemoryMaxMiB": 9728,
+            "services": {
+                "go": { "memoryMaxMiB": 8192 },
+                "nginx": { "memoryMaxMiB": 512 },
+                "observability": { "memoryMaxMiB": 1024 }
+            },
+            "go": { "goMaxProcs": 16, "goMemLimitMiB": 4096, "apiMaxOpenConns": 128 },
+            "redis": { "enabled": true, "mode": "cluster", "external": true },
+            "pgbouncer": { "enabled": true, "external": true },
+            "storage": { "mode": "object" },
+            "topology": ["nginx-lb", "go-api-pool", "redis-cluster", "postgresql-primary", "postgresql-replica", "object-storage"],
+            "features": {
+                "registration": true, "files": true, "chunkedUpload": true,
+                "tasks": true, "events": true, "webhooks": true, "notifications": true
+            }
+        }
     }
 }

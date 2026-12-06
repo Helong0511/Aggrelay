@@ -1,0 +1,149 @@
+:root {
+  --bg-page: #f5f7fa;
+  --bg-panel: #ffffff;
+  --bg-hover: #f2f5f9;
+  --bg-muted: #fafbfc;
+  --border: #e5e7eb;
+  --border-strong: #d0d7de;
+  --fg-primary: #1f2937;
+  --fg-secondary: #4b5563;
+  --fg-muted: #6b7280;
+  --primary: #1677ff;
+  --primary-hover: #4096ff;
+  --primary-soft: rgba(22, 119, 255, 0.08);
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --radius: 8px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--fg-primary);
+  /* 字体栈覆盖简中、繁中、日文与拉丁字形，避免切换语言后出现豆腐块。 */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  /* 英文译文普遍长于中文，全局允许长词换行，局部容器再按需要用 anywhere。 */
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+  /* 移动端横竖屏切换时禁止 WebKit 自动放大字号，避免布局抖动。 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* iOS 刘海屏 / 挖孔屏：仅在 env() 可用时留白，老 WebView 自动降级为 0。
+   必须配合 index.html 的 viewport-fit=cover，否则 env() 恒为 0。 */
+@supports (padding: env(safe-area-inset-bottom)) {
+  body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .pager { padding-bottom: env(safe-area-inset-bottom); }
+}
+
+/* RTL 语言接入预留：<html dir> 由 src/i18n 统一维护。 */
+html[dir="rtl"] { direction: rtl; }
+html[dir="rtl"] .el-breadcrumb,
+html[dir="rtl"] .el-pagination { direction: rtl; }
+
+@media (max-width: 420px) {
+  html, body { font-size: 13px; }
+}
+
+code, pre, .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Element Plus 基础调校 — 保持官方浅色主题，仅统一尺寸与对比度 */
+.el-button { border-radius: var(--radius); font-weight: 500; }
+.el-button--primary { background-color: var(--primary); border-color: var(--primary); }
+.el-button--primary:hover { background-color: var(--primary-hover); border-color: var(--primary-hover); }
+.el-input__wrapper, .el-textarea__inner, .el-select__wrapper { border-radius: var(--radius); }
+.el-card, .el-dialog, .el-message-box { border-radius: 10px; }
+.el-table { --el-table-border-color: var(--border); --el-table-header-bg-color: var(--bg-muted); }
+.el-table th.el-table__cell {
+  background-color: var(--bg-muted) !important;
+  color: var(--fg-secondary) !important;
+  font-weight: 600;
+}
+.el-table td.el-table__cell { color: var(--fg-primary); }
+.el-table .cell { line-height: 1.5; }
+.el-tag { border-radius: 4px; }
+.el-menu { border-right: none; }
+.el-pagination { --el-pagination-font-size: 13px; }
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* 通用工具类 */
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+.card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.card-title { font-size: 15px; font-weight: 600; color: var(--fg-primary); }
+.card-sub { font-size: 12px; color: var(--fg-muted); margin: 2px 0 12px; }
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
+.page-title { font-size: 20px; font-weight: 600; color: var(--fg-primary); margin: 0 0 4px; }
+.page-subtitle { font-size: 13px; color: var(--fg-muted); margin: 0; }
+.head-actions { display: flex; gap: 8px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.small { font-size: 12px; }
+.muted { color: var(--fg-muted); }
+
+/* ============ 移动端适配（≤768px） ============ */
+@media (max-width: 768px) {
+  /* 卡片与页面头部：收紧内边距，标题纵向堆叠 */
+  .card { padding: 14px; border-radius: 8px; }
+  .page-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .page-title { font-size: 18px; }
+  .head-actions { flex-wrap: wrap; }
+  .head-actions .el-button { flex: 1 1 auto; }
+
+  /* 筛选行：换行 + 控件均分宽度，触控友好 */
+  .filter-row { flex-wrap: wrap !important; gap: 8px !important; }
+  .filter-row > * { flex: 1 1 150px !important; max-width: 100%; }
+  .filter-row .el-select, .filter-row .el-input { width: auto !important; }
+
+  /* 触控目标 ≥ 40-44px */
+  .el-button:not(.el-button--small):not(.el-button--text):not(.is-text):not(.is-link) {
+    min-height: 42px;
+    padding: 10px 18px;
+    font-size: 15px;
+  }
+  .el-button--small { min-height: 36px; padding: 8px 12px; }
+  .el-input__wrapper, .el-select__wrapper { min-height: 42px; }
+
+  /* 弹窗宽度贴屏 */
+  .el-dialog { --el-dialog-width: 92% !important; max-width: 92vw; }
+  .el-dialog .el-dialog__body { padding-top: 10px; }
+  .el-message-box { max-width: 88vw; width: 88vw; }
+
+  /* 表格：紧凑单元格 + 防长文本撑破（el-table 自带横向滚动） */
+  .el-table .el-table__cell { padding: 9px 6px; }
+  .el-table .cell { word-break: break-word; }
+
+  /* 分页：换行 + 更大点击区域 */
+  .pager { justify-content: space-between !important; }
+  .el-pagination { flex-wrap: wrap; row-gap: 6px; }
+  .el-pagination .btn-prev, .el-pagination .btn-next, .el-pagination .el-pager li { min-height: 36px; }
+
+  /* 通知列表等 flex 项防溢出 */
+  .notif-item { flex-wrap: wrap; }
+}
+

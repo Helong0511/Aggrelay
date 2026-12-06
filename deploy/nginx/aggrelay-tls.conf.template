@@ -44,6 +44,10 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "no-referrer" always;
+    # 与 internal/httpx.SecurityHeaders 保持同一策略：显式禁用已被 Chrome 弃用的
+    # unload（有利于 bfcache），并关闭后台不需要的强权限。未知指令在旧浏览器被忽略。
+    # 注意：该头不能消除已安装的浏览器扩展自身注入脚本产生的 [Violation] 日志。
+    add_header Permissions-Policy "unload=(), geolocation=(), camera=(), microphone=(), usb=(), payment=()" always;
 
     # 公网不得暴露指标与依赖就绪细节；运维经回环入口访问。
     location = /metrics {

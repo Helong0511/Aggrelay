@@ -45,8 +45,43 @@ jobs:
         run: node --test tests/gates/config-templates.test.mjs
       - name: API 契约静态门禁
         run: node --test tests/gates/openapi.test.mjs
+      - name: 四档母版预算与功能集门禁
+        run: node --test tests/gates/profiles.test.mjs
+      - name: G6 数据交互与验证契约门禁
+        run: node --test tests/gates/data-contract.test.mjs
+      - name: G7 多区域适配与部署安全门禁
+        run: node --test tests/gates/i18n-security.test.mjs
+      - name: G8 前端全站国际化与布局适配门禁
+        run: node --test tests/gates/i18n-full.test.mjs
+      - name: G9 S4 集群能力门禁
+        run: node --test tests/gates/s4-cluster.test.mjs
+      - name: G10 供应链完整性与制品信任链门禁
+        run: node --test tests/gates/supply-chain.test.mjs
+      - name: G11 跨浏览器与移动端运行时兼容门禁
+        run: node --test tests/gates/browser-compat.test.mjs
+      - name: G12 并发、锁与缓存一致性门禁
+        run: node --test tests/gates/concurrency-cache.test.mjs
+      - name: G13 分页一致性与架构层门禁
+        run: node --test tests/gates/pagination.test.mjs
       - name: 明确证据边界
         run: echo "Static gates passed; native Ubuntu service validation and full G3 remain unexecuted."
+
+  web:
+    needs: docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 前端可复现安装与生产构建
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
 
   go:
     needs: config-templates
@@ -58,6 +93,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: 依赖完整性校验（go.sum / 模块缓存）
+        run: go mod verify
+      - name: 依赖声明一致性
+        run: go mod tidy -diff
       - name: 格式检查
         run: test -z "$(gofmt -l ./internal ./cmd)"
       - name: 编译

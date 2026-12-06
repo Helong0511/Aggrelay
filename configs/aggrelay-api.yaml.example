@@ -3,6 +3,28 @@
 # 秘密仅通过环境变量提供：AGGRELAY_DB_PASSWORD、AGGRELAY_REDIS_PASSWORD、AGGRELAY_JWT_SECRET、AGGRELAY_WEBHOOK_SECRET。
 # AGGRELAY_JWT_SECRET 必须至少 32 字节；AGGRELAY_WEBHOOK_SECRET 至少 16 字节。
 
+# ===== 档位与功能开关（可选；全部省略时等价于原始 l2 基线）=====
+# 四档可直接运行的配置见 configs/profiles/l1.yaml ～ l4.yaml。
+# Profile: l2                       # l1 | l2 | l3 | l4
+# Network:
+#   BindMode: loopback             # loopback | private | any
+# Adapters:
+#   Storage: local                 # local | object（object 属 S4，当前会拒绝启动）
+#   Cache: redis-single            # none | redis-single | redis-sentinel | redis-cluster
+#   Limiter: redis                 # local | redis
+#   Database: single               # single | readwrite-split
+#   WorkerCoordinator: none        # none | pg-advisory（pg-advisory 属 S4）
+# Features:                        # 省略时继承档位默认；认证/RBAC/用户/审计始终启用
+#   Registration: true
+#   Files: true
+#   ChunkedUpload: true
+#   Tasks: true
+#   Events: true
+#   Webhooks: true
+#   Notifications: true
+# Redis 集群示例：Mode: cluster + Addrs 列表；哨兵示例：Mode: sentinel + MasterName。
+# 读写分离示例：Database.ReadHost / ReadPort / ReadName + Adapters.Database: readwrite-split。
+
 Name: aggrelay-api
 Host: 127.0.0.1
 Port: 8080
@@ -98,3 +120,12 @@ EventWorker:
   BackoffBaseSeconds: 1
   # 指数退避上限（秒），范围 1～3600，且不小于基数。
   BackoffMaxSeconds: 3600
+
+# 多区域适配（可选；整段省略时等价于下列缺省值，既有中文响应完全不变）。
+# 语言标签遵循 BCP 47；新增语言必须同时在 i18n.Default() 注册译文并通过 G7 键集门禁。
+# TimeZone 只用于面向用户的展示，必须使用 IANA 时区 ID（不接受 +08:00 这类固定偏移）；
+# 数据库与 API 契约始终使用 UTC TIMESTAMPTZ / RFC 3339 Z。
+I18n:
+  DefaultLanguage: zh-CN
+  SupportedLanguages: [zh-CN, en]
+  TimeZone: UTC

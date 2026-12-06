@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -277,7 +276,7 @@ func authzClaims(w http.ResponseWriter, r *http.Request) (*auth.Claims, bool) {
 
 func decodeAuthzBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAuthzBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+	if err := httpx.DecodeBody(w, r, maxAuthzBodyBytes, dst); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
 		return false
 	}
@@ -297,7 +296,7 @@ func (h *AuthzHandler) record(r *http.Request, claims *auth.Claims, action, resu
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,

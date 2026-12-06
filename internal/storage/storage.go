@@ -34,6 +34,22 @@ var (
 	ErrTooLarge = errors.New("对象超过大小上限")
 )
 
+// FullStorage 是应用装配层需要的完整能力集合：除最小读写外，还包含分片改名、
+// 对象遍历与两类后台清理。LocalStorage 与 ObjectStorage 都必须实现它，
+// 使 Adapters.Storage 在 local / object 之间切换时无需改动任何 handler。
+type FullStorage interface {
+	Storage
+	MoveObject(ctx context.Context, srcKey, dstKey string) error
+	WalkObjects(ctx context.Context, fn func(key string, modTime time.Time) error) error
+	RemoveChunks(ctx context.Context, tenantID, uploadID string) error
+	PruneStaging(ctx context.Context, olderThan time.Time) (int, error)
+}
+
+var (
+	_ FullStorage = (*LocalStorage)(nil)
+	_ FullStorage = (*ObjectStorage)(nil)
+)
+
 // Storage 抽象对象存储的最小读写能力。
 type Storage interface {
 	// PutObject 流式写入对象，返回实际字节数与内容 SHA-256 十六进制摘要。

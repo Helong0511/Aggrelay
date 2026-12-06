@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/idempotency"
 	"aggrelay/internal/metrics"
+	"aggrelay/internal/pagination"
 	"aggrelay/internal/storage"
 )
 
@@ -277,6 +277,7 @@ type downloadRecorder struct {
 	failed bool
 }
 
+// WriteHeader 实现 http.ResponseWriter，只记录首次状态码，避免多次写入覆盖真实结果。
 func (d *downloadRecorder) WriteHeader(code int) {
 	if d.status == 0 {
 		d.status = code
@@ -284,6 +285,7 @@ func (d *downloadRecorder) WriteHeader(code int) {
 	d.ResponseWriter.WriteHeader(code)
 }
 
+// Write 实现 http.ResponseWriter，记录底层写出失败以便下载审计跳过错误响应。
 func (d *downloadRecorder) Write(p []byte) (int, error) {
 	if d.status == 0 {
 		d.status = http.StatusOK
@@ -392,7 +394,7 @@ func (h *FileHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 元数据已不可见；对象清理使用独立超时，失败不改变响应，残留对象由后续对账处理。
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), finishTimeout)
+	cleanupCtx, cancel := httpx.DetachedContext(r, finishTimeout)
 	defer cancel()
 	h.cleanupObject(cleanupCtx, meta.ObjectKey)
 
@@ -476,6 +478,12 @@ func (h *FileHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
 		return
 	}
+	// 游标必须绑定生成它的租户与过滤条件，换条件沿用旧游标会返回错位数据。
+	fp := listCursorFingerprint("files", claims.TenantID, claims.UserID, listQueryFilters(r)...)
+	if err := assertListCursorBinding(r, fp); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "分页游标与当前查询条件不匹配")
+		return
+	}
 	limit, fileName, status, after, afterID, err := parseListQuery(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request",
@@ -515,7 +523,7 @@ func (h *FileHandler) List(w http.ResponseWriter, r *http.Request) {
 	nextCursor := ""
 	if hasMore && len(metas) > 0 {
 		last := metas[len(metas)-1]
-		nextCursor = encodeListCursor(last.CreatedAt, last.ID)
+		nextCursor = encodeListCursor(last.CreatedAt, last.ID, fp)
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -558,37 +566,57 @@ func parseListQuery(r *http.Request) (int, string, string, time.Time, string, er
 	return limit, fileName, status, after, afterID, nil
 }
 
-// listCursorSeparator 分隔游标中的时间与文件标识，二者均由服务端生成，不含该字符。
-const listCursorSeparator = "|"
-
-// encodeListCursor 把排序位置编码为不透明游标，避免客户端构造时间与标识细节。
-func encodeListCursor(createdAt time.Time, id string) string {
-	payload := createdAt.UTC().Format(time.RFC3339Nano) + listCursorSeparator + id
-	return base64.RawURLEncoding.EncodeToString([]byte(payload))
+// encodeListCursor 把排序位置编码为不透明 v2 游标，时间归一到 PG 微秒精度。
+// fingerprint 为空时生成未绑定游标（仅供历史兼容与测试）；生产列表必须传入
+// listCursorFingerprint 的结果，防止「换了筛选条件却沿用旧游标」。
+func encodeListCursor(createdAt time.Time, id string, fingerprint ...string) string {
+	fp := ""
+	if len(fingerprint) > 0 {
+		fp = fingerprint[0]
+	}
+	return pagination.Encode(createdAt, id, fp)
 }
 
-// decodeListCursor 严格解析游标：空值表示首页，否则必须能按 RFC3339Nano 解析时间且标识为 UUID。
-func decodeListCursor(raw string) (time.Time, string, error) {
+// decodeListCursor 严格解析游标：空值表示首页；传入 fingerprint 时校验查询条件绑定。
+func decodeListCursor(raw string, fingerprint ...string) (time.Time, string, error) {
+	fp := ""
+	if len(fingerprint) > 0 {
+		fp = fingerprint[0]
+	}
+	created, id, _, err := pagination.Decode(raw, fp)
+	return created, id, err
+}
+
+// listQueryFilters 收集所有列表 API 支持的过滤参数，供游标指纹统一绑定。
+// 参数顺序固定；某接口不支持的参数恒为空字符串，不影响指纹稳定性。
+func listQueryFilters(r *http.Request) []string {
+	q := r.URL.Query()
+	return []string{
+		strings.TrimSpace(q.Get("status")),
+		strings.TrimSpace(q.Get("q")),
+		strings.TrimSpace(q.Get("title")),
+		strings.TrimSpace(q.Get("file_name")),
+	}
+}
+
+// listCursorFingerprint 生成游标绑定的查询条件指纹。
+// 显式接收租户与用户标识，避免依赖中间件隐式注入的 context（便于测试与派生平台复用）。
+// **不绑定 limit**——键集游标是绝对位置，翻页途中改变单页条数不会造成漏数。
+func listCursorFingerprint(scope, tenantID, userID string, filters ...string) string {
+	parts := []string{scope, tenantID, userID}
+	parts = append(parts, filters...)
+	return pagination.Fingerprint(parts...)
+}
+
+// assertListCursorBinding 在列表入口校验游标与当前查询条件一致。
+// v1 历史游标不携带指纹，保持兼容；v2 指纹不符直接拒绝，避免跨条件翻页漏数。
+func assertListCursorBinding(r *http.Request, fingerprint string) error {
+	raw := strings.TrimSpace(r.URL.Query().Get("cursor"))
 	if raw == "" {
-		return time.Time{}, "", nil
+		return nil
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil {
-		return time.Time{}, "", fmt.Errorf("游标不是合法 Base64URL: %w", err)
-	}
-	parts := strings.SplitN(string(decoded), listCursorSeparator, 2)
-	if len(parts) != 2 {
-		return time.Time{}, "", errors.New("游标缺少分隔符")
-	}
-	created, err := time.Parse(time.RFC3339Nano, parts[0])
-	if err != nil {
-		return time.Time{}, "", fmt.Errorf("游标时间非法: %w", err)
-	}
-	id := strings.TrimSpace(parts[1])
-	if _, err := uuid.Parse(id); err != nil {
-		return time.Time{}, "", fmt.Errorf("游标文件标识非法: %w", err)
-	}
-	return created, id, nil
+	_, _, _, err := pagination.Decode(raw, fingerprint)
+	return err
 }
 
 // LookupByHash 处理 GET /api/v1/files/by-hash/{sha256}：秒传查询。
@@ -674,7 +702,7 @@ func (h *FileHandler) cleanupObject(ctx context.Context, key string) {
 
 // completeClaim 用独立超时写回响应快照；写回失败保留占位直到租约过期。
 func (h *FileHandler) completeClaim(r *http.Request, id string, body []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), finishTimeout)
+	ctx, cancel := httpx.DetachedContext(r, finishTimeout)
 	defer cancel()
 	if err := h.idempotency.Complete(ctx, id, http.StatusCreated,
 		"application/json; charset=utf-8", body, h.now().Add(h.retention)); err != nil {
@@ -696,7 +724,7 @@ func (h *FileHandler) recordIdempotencyConflict(r *http.Request, claims *auth.Cl
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,
@@ -719,7 +747,7 @@ func (h *FileHandler) recordFileAudit(r *http.Request, tenantID, userID, action,
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,
