@@ -161,10 +161,11 @@ func NewUserListHandler(store UserListStore) (*UserListHandler, error) {
 }
 
 type userView struct {
-	ID        string `json:"id"`
-	Username  string `json:"username"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	Status      string `json:"status"`
+	CreatedAt   string `json:"created_at"`
+	SubjectType string `json:"subject_type"`
 }
 
 type userListResponse struct {
@@ -201,6 +202,15 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "用户名过滤必须为不超过 128 字节的合法 UTF-8")
 		return
 	}
+	// 阶段 8：状态筛选在服务端执行（原先只有前端当前页过滤），并已进入游标指纹，
+	// 翻页途中改变筛选条件会被 assertListCursorBinding 拒绝，避免跨页漏数。
+	status := strings.TrimSpace(query.Get("status"))
+	switch status {
+	case "", "active", "disabled", "locked":
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "状态过滤仅支持 active、disabled 或 locked")
+		return
+	}
 	after, afterID, err := decodeListCursor(strings.TrimSpace(query.Get("cursor")))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "cursor 必须为合法分页游标")
@@ -210,6 +220,7 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 	items, err := h.store.ListByTenant(r.Context(), claims.TenantID, user.ListOptions{
 		Limit:    limit,
 		Username: q,
+		Status:   status,
 		After:    after,
 		AfterID:  afterID,
 	})
@@ -229,10 +240,11 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 	views := make([]userView, 0, len(items))
 	for _, item := range items {
 		views = append(views, userView{
-			ID:        item.ID,
-			Username:  item.Username,
-			Status:    item.Status,
-			CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339),
+			ID:          item.ID,
+			Username:    item.Username,
+			Status:      item.Status,
+			CreatedAt:   item.CreatedAt.UTC().Format(time.RFC3339),
+			SubjectType: item.SubjectType,
 		})
 	}
 	nextCursor := ""

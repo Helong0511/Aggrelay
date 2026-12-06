@@ -3,220 +3,408 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">{{ $t('权限策略') }}</h2>
-        <p class="page-subtitle">{{ $t('基于角色的访问控制 · 角色绑定与资源授权') }}</p>
+        <p class="page-subtitle">{{ $t('按角色配置资源与动作权限 · 功能点设置 · 事务化批量保存') }}</p>
       </div>
       <div class="head-actions">
         <el-button @click="loadAll" :loading="loading"><el-icon><Refresh /></el-icon>{{ $t('刷新') }}</el-button>
-        <el-button type="primary" @click="openAddPerm"><el-icon><Plus /></el-icon>{{ $t('新增权限') }}</el-button>
+        <el-button
+          v-if="activeTab === 'matrix'"
+          v-permission="{ object: '/api/v1/authz/permissions', action: 'PUT' }"
+          type="primary"
+          :disabled="!hasChanges || saving"
+          :loading="saving"
+          @click="openSave"
+        >
+          <el-icon><Check /></el-icon>{{ $t('保存变更') }}<span v-if="hasChanges"> ({{ changeCount }})</span>
+        </el-button>
       </div>
     </div>
 
-    <el-row :gutter="16">
-      <el-col :xs="24" :md="10">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <div class="card-title">{{ $t('角色绑定') }}</div>
-              <div class="card-sub">{{ $t('用户与角色的对应关系') }}</div>
-            </div>
-            <el-button size="small" @click="openBindRole"><el-icon><Plus /></el-icon>{{ $t('绑定角色') }}</el-button>
+    <el-tabs v-model="activeTab" @tab-change="onTabChange">
+      <el-tab-pane :label="$t('权限矩阵')" name="matrix">
+        <div class="card" v-loading="loading">
+          <div class="filter-row">
+            <span class="filter-label">{{ $t('当前角色') }}</span>
+            <el-select v-model="role" style="width: 180px" @change="onRoleChange">
+              <el-option v-for="r in roleOptions" :key="r.name" :label="roleLabel(r)" :value="r.name">
+                <span>{{ roleLabel(r) }}</span>
+                <span class="small muted option-hint">{{ r.name }}</span>
+              </el-option>
+            </el-select>
+            <el-select v-model="moduleFilter" clearable :placeholder="$t('全部模块')" style="width: 160px">
+              <el-option v-for="g in moduleGroups" :key="g" :label="t(g)" :value="g" />
+            </el-select>
+            <el-input v-model="query" :placeholder="$t('搜索资源对象')" clearable style="width: 220px" :prefix-icon="Search" />
+            <span class="small muted filter-count">{{ $t('已授权') }} {{ grantedCount }} / {{ totalCount }}</span>
           </div>
-          <el-table :data="groups" size="small" stripe v-loading="loading" :empty-text="$t('暂无角色绑定')">
-            <el-table-column :label="$t('用户名')" min-width="150">
+
+          <p class="hint">{{ $t('勾选动作以授予权限，取消勾选以撤销；保存时在单个数据库事务内整体替换该角色权限。') }}</p>
+          <p class="hint">{{ $t('服务端始终按真实路由强制鉴权，页面上的展示开关与勾选都不是授权边界。') }}</p>
+          <p v-if="!canEdit" class="hint readonly">{{ $t('当前账号仅有查看权限，如需修改请联系管理员。') }}</p>
+
+          <div v-if="loadError" class="state-block">
+            <p>{{ $t('加载失败') }}：{{ loadError }}</p>
+            <p v-if="loadRequestId" class="small">{{ $t('关联 ID') }}：{{ loadRequestId }}</p>
+            <el-button size="small" @click="loadAll">{{ $t('重试') }}</el-button>
+          </div>
+
+          <template v-else>
+            <div v-for="group in visibleGroups" :key="group.key" class="perm-group">
+              <div class="perm-group-title">{{ t(group.key) }} <span class="small muted">({{ group.rows.length }})</span></div>
+              <el-table :data="group.rows" size="small" stripe>
+                <el-table-column :label="$t('资源对象')" min-width="240" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <div class="object-cell">
+                      <code>{{ row.object }}</code>
+                      <el-tag v-if="row.isSensitive" size="small" type="warning" effect="plain">{{ $t('敏感') }}</el-tag>
+                      <span v-if="row.label" class="small muted">{{ row.label }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column v-for="action in PERMISSION_ACTIONS" :key="action" :label="action" width="88" align="center">
+                  <template #default="{ row }">
+                    <el-checkbox
+                      v-if="row.actions.includes(action)"
+                      :model-value="draft.has(cellKey(row.object, action))"
+                      :disabled="!canEdit"
+                      :aria-label="`${action} ${row.object}`"
+                      @change="(checked) => toggle(row.object, action, checked)"
+                    />
+                    <span v-else class="muted">—</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div v-if="!visibleGroups.length" class="state-block">
+              <p>{{ $t('无匹配资源') }}</p>
+              <el-button size="small" @click="clearFilters">{{ $t('清空筛选') }}</el-button>
+            </div>
+          </template>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane :label="$t('功能点设置')" name="catalog">
+        <div class="card" v-loading="catalogLoading">
+          <div class="filter-row">
+            <el-input v-model="catalogQuery" :placeholder="$t('搜索功能点')" clearable style="width: 260px" :prefix-icon="Search" />
+            <span class="small muted filter-count">{{ $t('共 {p0} 个功能点', { p0: catalogItems.length }) }}</span>
+          </div>
+          <p class="hint">{{ $t('标签、说明、分组、敏感标记、排序与展示开关均可修改；资源对象与动作固定，避免产生幽灵策略。') }}</p>
+          <p class="hint">{{ $t('停用展示只隐藏矩阵中的行，不会撤销已有授权，也不会改变服务端鉴权。') }}</p>
+
+          <el-table :data="visibleCatalog" stripe size="small" style="margin-top: 12px">
+            <el-table-column prop="object" :label="$t('资源对象')" min-width="230" show-overflow-tooltip />
+            <el-table-column prop="action" :label="$t('动作')" width="90" />
+            <el-table-column prop="label" :label="$t('显示名称')" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="description" :label="$t('说明')" min-width="190" show-overflow-tooltip />
+            <el-table-column :label="$t('分组')" width="130">
+              <template #default="{ row }">{{ t(row.module) || row.module }}</template>
+            </el-table-column>
+            <el-table-column :label="$t('敏感')" width="80" align="center">
               <template #default="{ row }">
-                <span>{{ row.username || $t('未知用户') }}</span>
+                <el-tag v-if="row.is_sensitive" size="small" type="warning" effect="plain">{{ $t('是') }}</el-tag>
+                <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('角色')" width="110">
+            <el-table-column :label="$t('展示')" width="80" align="center">
               <template #default="{ row }">
-                <el-tag size="small" :type="roleType(row.role)">{{ row.role }}</el-tag>
+                <el-switch :model-value="row.enabled" :disabled="!canEditCatalog" @change="(v) => quickToggle(row, v)" />
               </template>
             </el-table-column>
-            <el-table-column :label="$t('操作')" width="80" fixed="right">
+            <el-table-column :label="$t('使用中')" width="90" align="center">
               <template #default="{ row }">
-                <el-button link type="danger" size="small" @click="unbind(row)">{{ $t('解绑') }}</el-button>
+                <el-tag v-if="row.in_use" size="small" type="success" effect="plain">{{ $t('是') }}</el-tag>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('操作')" width="100" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" :disabled="!canEditCatalog" @click="openCatalogEdit(row)">
+                  {{ $t('编辑') }}
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
         </div>
-      </el-col>
+      </el-tab-pane>
+    </el-tabs>
 
-      <el-col :xs="24" :md="14">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <div class="card-title">{{ $t('权限策略') }}</div>
-              <div class="card-sub">{{ $t('角色 → 资源对象 → 操作动作') }}</div>
-            </div>
-          </div>
-          <el-table :data="policies" size="small" stripe v-loading="loading" :empty-text="$t('暂无权限策略')">
-            <el-table-column :label="$t('角色')" width="100">
-              <template #default="{ row }">
-                <el-tag size="small" :type="roleType(row.role)">{{ row.role }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="object" :label="$t('资源对象')" min-width="220" show-overflow-tooltip />
-            <el-table-column :label="$t('动作')" width="90">
-              <template #default="{ row }">
-                <el-tag size="small" :type="methodType(row.action)">{{ row.action }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column :label="$t('操作')" width="80" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="danger" size="small" @click="delPerm(row)">{{ $t('删除') }}</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-      </el-col>
-    </el-row>
-
-    <!-- 新增权限 -->
-    <el-dialog v-model="permVisible" :title="$t('新增权限策略')" width="440px" :close-on-click-modal="false">
-      <el-form label-position="top">
-        <el-form-item :label="$t('角色')">
-          <el-select v-model="perm.role" style="width:100%">
-            <el-option :label="$t('admin（管理员）')" value="admin" />
-            <el-option :label="$t('member（成员）')" value="member" />
-            <el-option :label="$t('viewer（只读）')" value="viewer" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="$t('资源对象')">
-          <el-input v-model="perm.object" placeholder="/api/v1/files" />
-        </el-form-item>
-        <el-form-item :label="$t('操作动作')">
-          <el-select v-model="perm.action" style="width:100%">
-            <el-option :label="$t('GET（读取）')" value="GET" />
-            <el-option :label="$t('POST（创建）')" value="POST" />
-            <el-option :label="$t('PUT（更新）')" value="PUT" />
-            <el-option :label="$t('DELETE（删除）')" value="DELETE" />
-          </el-select>
-        </el-form-item>
-      </el-form>
+    <!-- 变更预览：事务提交前展示 diff，明确整组替换语义 -->
+    <el-dialog v-model="saveVisible" :title="$t('保存权限')" width="520px" :close-on-click-modal="false">
+      <p class="diff-summary">{{ $t('待新增 {p0} 项，待移除 {p1} 项', { p0: additions.length, p1: removals.length }) }}</p>
+      <div v-if="additions.length" class="diff-col">
+        <div class="diff-title">{{ $t('新增授权') }}</div>
+        <div v-for="item in additions" :key="item.object + item.action" class="diff-line">{{ item.action }} {{ item.object }}</div>
+      </div>
+      <div v-if="removals.length" class="diff-col">
+        <div class="diff-title danger">{{ $t('撤销授权') }}</div>
+        <div v-for="item in removals" :key="item.object + item.action" class="diff-line">{{ item.action }} {{ item.object }}</div>
+      </div>
+      <p class="hint">{{ $t('本次变更在单个数据库事务内整体替换，要么全部生效，要么全部回滚。') }}</p>
       <template #footer>
-        <el-button @click="permVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitPerm">{{ $t('添加') }}</el-button>
+        <el-button @click="saveVisible = false">{{ $t('取消') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveChanges">{{ $t('确定') }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- 绑定角色 -->
-    <el-dialog v-model="bindVisible" :title="$t('绑定角色')" width="440px" :close-on-click-modal="false">
+    <el-dialog v-model="catalogDialog" :title="$t('编辑功能点')" width="500px" :close-on-click-modal="false">
       <el-form label-position="top">
-        <el-form-item :label="$t('用户')">
-          <el-select v-model="bind.user_id" style="width:100%" filterable :placeholder="$t('选择用户')">
-            <el-option v-for="u in users" :key="u.id" :label="u.username" :value="u.id" />
-          </el-select>
+        <el-form-item :label="$t('资源对象 / 动作')">
+          <el-input :model-value="`${catalogForm.object} · ${catalogForm.action}`" disabled />
         </el-form-item>
-        <el-form-item :label="$t('角色')">
-          <el-select v-model="bind.role" style="width:100%">
-            <el-option :label="$t('admin（管理员）')" value="admin" />
-            <el-option :label="$t('member（成员）')" value="member" />
-            <el-option :label="$t('viewer（只读）')" value="viewer" />
-          </el-select>
+        <el-form-item :label="$t('显示名称')">
+          <el-input v-model="catalogForm.label" maxlength="128" />
         </el-form-item>
+        <el-form-item :label="$t('说明')">
+          <el-input v-model="catalogForm.description" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </el-form-item>
+        <div class="form-grid">
+          <el-form-item :label="$t('分组')">
+            <el-input v-model="catalogForm.module" maxlength="64" />
+          </el-form-item>
+          <el-form-item :label="$t('排序')">
+            <el-input-number v-model="catalogForm.sort_order" :min="0" :max="100000" />
+          </el-form-item>
+        </div>
+        <div class="form-grid">
+          <el-form-item :label="$t('敏感操作')"><el-switch v-model="catalogForm.is_sensitive" /></el-form-item>
+          <el-form-item :label="$t('在矩阵中展示')"><el-switch v-model="catalogForm.enabled" /></el-form-item>
+        </div>
       </el-form>
       <template #footer>
-        <el-button @click="bindVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="binding" @click="submitBind">{{ $t('绑定') }}</el-button>
+        <el-button @click="catalogDialog = false">{{ $t('取消') }}</el-button>
+        <el-button type="primary" :loading="catalogSaving" @click="saveCatalogPoint">{{ $t('保存') }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Refresh, Check, Search } from '@element-plus/icons-vue'
 import { t } from '../i18n'
-import { ref, reactive, onMounted } from 'vue'
-import { Plus, Refresh } from '@element-plus/icons-vue'
 import api from '../utils/request'
 import notify from '../utils/notify'
+import { useAuthStore } from '../stores/auth'
+import {
+  PERMISSION_CATALOG, PERMISSION_ACTIONS, ROLES, ROLE_SOURCE, CATALOG_SOURCE,
+  permissionKey, flattenCatalog, toMatrixCatalog
+} from '../config/permission-catalog'
 
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+const canEdit = computed(() => auth.can('/api/v1/authz/permissions', 'PUT'))
+const canEditCatalog = computed(() => auth.can('/api/v1/permission-catalog', 'PUT'))
+
+const activeTab = ref(route.query.tab === 'catalog' ? 'catalog' : 'matrix')
 const loading = ref(false)
-const groups = ref([])
-const policies = ref([])
-const users = ref([])
+const catalogLoading = ref(false)
+const saving = ref(false)
+const catalogSaving = ref(false)
+const role = ref(String(route.query.role || 'admin'))
+const roleOptions = ref(ROLES.map((name) => ({ name, display_name: '' })))
+const moduleFilter = ref('')
+const query = ref('')
+const catalogQuery = ref('')
+const catalogRows = ref(PERMISSION_CATALOG)
+const catalogItems = ref([])
+const granted = ref(new Set())
+const draft = ref(new Set())
+const loadError = ref('')
+const loadRequestId = ref('')
+const saveVisible = ref(false)
+const saveError = ref('')
+const catalogDialog = ref(false)
+const catalogForm = reactive({
+  id: 0, object: '', action: '', label: '', description: '',
+  module: '', sort_order: 100, is_sensitive: false, enabled: true
+})
 
-const permVisible = ref(false)
-const submitting = ref(false)
-const perm = reactive({ role: 'member', object: '/api/v1/files', action: 'GET' })
+function cellKey(object, action) { return permissionKey(role.value, object, action) }
+function roleLabel(option) {
+  const name = typeof option === 'string' ? option : option.name
+  const label = typeof option === 'string' ? '' : option.display_name
+  if (label) return label
+  return { admin: t('管理员'), member: t('成员'), viewer: t('只读') }[name] || name
+}
+function syncUrl() {
+  const next = { ...route.query }
+  const set = (name, value) => { if (value) next[name] = value; else delete next[name] }
+  set('role', role.value === 'admin' ? '' : role.value)
+  set('tab', activeTab.value === 'matrix' ? '' : activeTab.value)
+  router.replace({ query: next })
+}
+function onTabChange() { syncUrl() }
+function onRoleChange() { syncUrl(); loadPolicies() }
 
-const bindVisible = ref(false)
-const binding = ref(false)
-const bind = reactive({ user_id: '', role: 'member' })
+const moduleGroups = computed(() => [...new Set(catalogRows.value.map((entry) => entry.group))])
+const visibleGroups = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  return moduleGroups.value
+    .filter((group) => !moduleFilter.value || group === moduleFilter.value)
+    .map((group) => ({
+      key: group,
+      rows: catalogRows.value.filter((entry) =>
+        entry.group === group && (!needle ||
+          entry.object.toLowerCase().includes(needle) ||
+          (entry.label || '').toLowerCase().includes(needle)))
+    }))
+    .filter((group) => group.rows.length > 0)
+})
+const roleRows = computed(() => flattenCatalog([role.value], catalogRows.value))
+const totalCount = computed(() => roleRows.value.length)
+const grantedCount = computed(() => roleRows.value.filter(
+  (row) => granted.value.has(cellKey(row.object, row.action))).length)
+const additions = computed(() => roleRows.value.filter(
+  (row) => draft.value.has(cellKey(row.object, row.action)) && !granted.value.has(cellKey(row.object, row.action))))
+const removals = computed(() => roleRows.value.filter(
+  (row) => !draft.value.has(cellKey(row.object, row.action)) && granted.value.has(cellKey(row.object, row.action))))
+const hasChanges = computed(() => additions.value.length + removals.value.length > 0)
+const changeCount = computed(() => additions.value.length + removals.value.length)
+const visibleCatalog = computed(() => {
+  const needle = catalogQuery.value.trim().toLowerCase()
+  if (!needle) return catalogItems.value
+  return catalogItems.value.filter((item) =>
+    (item.object + ' ' + item.action + ' ' + item.label + ' ' + item.description).toLowerCase().includes(needle))
+})
 
-async function loadAll() {
+async function loadRoles() {
+  try {
+    const res = await api.get(ROLE_SOURCE)
+    const items = (res.items || []).filter((r) => r.enabled)
+    if (items.length) {
+      roleOptions.value = items
+      if (!items.some((r) => r.name === role.value)) {
+        role.value = items[0].name
+        syncUrl()
+      }
+    }
+  } catch { /* 保留内置角色降级，不阻断矩阵使用 */ }
+}
+
+async function loadCatalog() {
+  catalogLoading.value = true
+  try {
+    const res = await api.get(CATALOG_SOURCE)
+    catalogItems.value = res.items || []
+    catalogRows.value = toMatrixCatalog(catalogItems.value)
+  } catch {
+    // 功能清单接口不可用时回退本地事实源，矩阵仍可展示与提交。
+    catalogItems.value = []
+    catalogRows.value = PERMISSION_CATALOG
+  } finally { catalogLoading.value = false }
+}
+
+async function loadPolicies() {
   loading.value = true
+  loadError.value = ''
+  loadRequestId.value = ''
   try {
-    const [roleRes, permRes, userRes] = await Promise.all([
-      api.get('/api/v1/authz/roles').catch(() => ({ items: [] })),
-      api.get('/api/v1/authz/permissions').catch(() => ({ items: [] })),
-      api.get('/api/v1/users', { params: { limit: 200 } }).catch(() => ({ items: [] }))
-    ])
-    groups.value = roleRes.items || []
-    policies.value = permRes.items || []
-    users.value = userRes.items || []
-  } finally {
-    loading.value = false
+    const res = await api.get('/api/v1/authz/permissions')
+    const current = new Set(
+      (res.items || [])
+        .filter((item) => item.role === role.value)
+        .map((item) => cellKey(item.object, item.action))
+    )
+    granted.value = current
+    draft.value = new Set(current)
+  } catch (err) {
+    loadError.value = err?.classified?.message || err?.message || t('操作失败')
+    loadRequestId.value = err?.requestId || ''
+  } finally { loading.value = false }
+}
+
+function loadAll() { loadRoles(); loadCatalog(); loadPolicies() }
+
+function toggle(object, action, checked) {
+  const next = new Set(draft.value)
+  if (checked) next.add(cellKey(object, action))
+  else next.delete(cellKey(object, action))
+  draft.value = next
+}
+function clearFilters() { moduleFilter.value = ''; query.value = '' }
+function openSave() {
+  if (!canEdit.value || !hasChanges.value) return
+  saveError.value = ''
+  saveVisible.value = true
+}
+
+/** 事务化整组替换：不再逐条 POST/DELETE，杜绝部分成功造成的授权中间态。 */
+async function saveChanges() {
+  saving.value = true
+  const policies = roleRows.value
+    .filter((row) => draft.value.has(cellKey(row.object, row.action)))
+    .map((row) => ({ object: row.object, action: row.action }))
+  try {
+    await api.put(`/api/v1/roles/${encodeURIComponent(role.value)}/permissions`, { policies })
+    notify.success(t('权限变更已保存'))
+    saveVisible.value = false
+    await loadPolicies()
+  } catch (err) {
+    // 事务失败时保留草稿：关闭预览后可直接再次提交，不丢失勾选。
+    saveError.value = err?.classified?.message || err?.message || t('操作失败')
+    notify.warning(t('权限变更失败，事务已整体回滚'))
+  } finally { saving.value = false }
+}
+
+function openCatalogEdit(row) {
+  Object.assign(catalogForm, {
+    id: row.id, object: row.object, action: row.action,
+    label: row.label || '', description: row.description || '',
+    module: row.module || '', sort_order: row.sort_order ?? 100,
+    is_sensitive: !!row.is_sensitive, enabled: row.enabled !== false
+  })
+  catalogDialog.value = true
+}
+function catalogPayload(form) {
+  return {
+    module: form.module, label: form.label, description: form.description,
+    is_sensitive: form.is_sensitive, enabled: form.enabled, sort_order: form.sort_order
   }
 }
-
-function openAddPerm() {
-  Object.assign(perm, { role: 'member', object: '/api/v1/files', action: 'GET' })
-  permVisible.value = true
-}
-
-async function submitPerm() {
-  if (!perm.object || !perm.action) { notify.warning(t('请填写资源对象与动作')); return }
-  submitting.value = true
+async function saveCatalogPoint() {
+  catalogSaving.value = true
   try {
-    await api.post('/api/v1/authz/permissions', { role: perm.role, object: perm.object, action: perm.action })
-    notify.success(t('权限已添加'))
-    permVisible.value = false
-    await loadAll()
-  } finally {
-    submitting.value = false
-  }
+    await api.put(`${CATALOG_SOURCE}/${catalogForm.id}`, catalogPayload(catalogForm))
+    notify.success(t('功能点设置已保存'))
+    catalogDialog.value = false
+    await loadCatalog()
+  } catch {
+    // request.js 已统一提示，保留弹窗便于重试
+  } finally { catalogSaving.value = false }
 }
-
-function openBindRole() {
-  Object.assign(bind, { user_id: '', role: 'member' })
-  bindVisible.value = true
-}
-
-async function submitBind() {
-  if (!bind.user_id) { notify.warning(t('请选择用户')); return }
-  binding.value = true
+async function quickToggle(row, enabled) {
+  if (!canEditCatalog.value) return
   try {
-    await api.post('/api/v1/authz/roles', { user_id: bind.user_id, role: bind.role })
-    notify.success(t('角色已绑定'))
-    bindVisible.value = false
-    await loadAll()
-  } finally {
-    binding.value = false
-  }
-}
-
-async function unbind(row) {
-  const ok = await notify.confirm(t('解绑用户「{p0}」的 {p1} 角色？', { p0: row.username || t('未知用户'), p1: row.role }), t('解绑角色'))
-  if (!ok) return
-  try {
-    await api.delete('/api/v1/authz/roles', { data: { user_id: row.user_id, role: row.role } })
-    notify.success(t('已解绑'))
-    await loadAll()
+    await api.put(`${CATALOG_SOURCE}/${row.id}`, catalogPayload({ ...row, enabled }))
+    await loadCatalog()
   } catch {}
 }
-
-async function delPerm(row) {
-  const ok = await notify.confirm(t('删除 {p0} 对 {p1} 的 {p2} 权限？', { p0: row.role, p1: row.object, p2: row.action }), t('删除权限'))
-  if (!ok) return
-  try {
-    await api.delete('/api/v1/authz/permissions', { data: { role: row.role, object: row.object, action: row.action } })
-    notify.success(t('已删除'))
-    await loadAll()
-  } catch {}
-}
-
-function roleType(r) { return { admin: 'danger', member: 'info', viewer: 'success' }[r] || 'info' }
-function methodType(m) { return { GET: 'success', POST: 'primary', PUT: 'warning', DELETE: 'danger' }[m] || 'info' }
 
 onMounted(loadAll)
 </script>
+
+<style scoped>
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 4px; }
+.head-actions { display: flex; gap: 8px; }
+.card { padding: 16px; }
+.filter-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.filter-label { color: var(--fg-muted); font-size: 13px; }
+.filter-count { margin-left: auto; }
+.option-hint { float: right; margin-left: 12px; }
+.hint { margin: 12px 0 4px; color: var(--fg-muted); font-size: 12px; line-height: 1.6; }
+.hint.readonly { color: var(--warning); }
+.perm-group { margin-top: 18px; }
+.perm-group-title { margin-bottom: 8px; font-weight: 600; font-size: 13px; }
+.object-cell { display: flex; flex-direction: column; gap: 2px; }
+.state-block { padding: 40px 0; text-align: center; color: var(--fg-muted); }
+.diff-summary { margin: 0 0 12px; }
+.diff-col { margin-bottom: 12px; }
+.diff-title { font-size: 12px; font-weight: 600; color: var(--success); }
+.diff-title.danger { color: var(--danger); }
+.diff-line { font-size: 12px; color: var(--fg-secondary); padding: 2px 0; word-break: break-all; }
+.form-grid { display: flex; gap: 18px; flex-wrap: wrap; }
+.form-grid > * { flex: 1; min-width: 160px; }
+</style>

@@ -35,10 +35,17 @@ export const useAuthStore = defineStore('auth', () => {
   /** 优先使用用户接口返回的用户名，其次读取令牌声明，避免展示 UUID。 */
   const username = computed(() => user.value?.username || tokenPayload()?.uname || '')
 
+  /**
+   * Merge /auth/me into the store. A malformed payload (proxy HTML, gateway error page)
+   * must not wipe existing permissions: that would hide every guarded menu entry and
+   * button even though the server would still authorize them. Missing fields keep the
+   * previous value; the backend remains the only authorization boundary.
+   */
   function applyMe(me) {
+    if (!me || typeof me !== 'object' || Array.isArray(me)) return
     user.value = { ...(user.value || {}), ...me }
-    roles.value = Array.isArray(me.roles) ? me.roles : []
-    permissions.value = Array.isArray(me.permissions) ? me.permissions : []
+    if (Array.isArray(me.roles)) roles.value = me.roles
+    if (Array.isArray(me.permissions)) permissions.value = me.permissions
     if (me.tenant_id) {
       tenantId.value = me.tenant_id
       localStorage.setItem(TENANT_KEY, me.tenant_id)
@@ -51,6 +58,10 @@ export const useAuthStore = defineStore('auth', () => {
     if (!token.value) return null
     try {
       const me = await api.get('/api/v1/auth/me')
+      // Only a well-shaped response may replace the permission set; otherwise keep
+      // what we already have (fail-safe UI, server still enforces access).
+      if (!me || typeof me !== 'object' || Array.isArray(me)) return null
+      if (!Array.isArray(me.roles) || !Array.isArray(me.permissions)) return null
       applyMe(me)
       return me
     } catch { return null }
@@ -65,11 +76,9 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.some(p => p.object === object && p.action === action)
   }
 
-  async function login({ tenant_id, tenant_slug, username, password }) {
-    const payload = { username, password }
-    if (tenant_id) payload.tenant_id = tenant_id
-    if (tenant_slug) payload.tenant_slug = tenant_slug
-    const res = await api.post('/api/v1/auth/login', payload)
+  /** 只有拿到真实访问令牌才写入会话；MFA 的 202 挑战响应绝不落 token。 */
+  async function applySession(res, tenant_id, fallbackUsername) {
+    if (!res || typeof res !== 'object' || typeof res.token !== 'string' || !res.token) return false
     token.value = res.token
     localStorage.setItem(TOKEN_KEY, token.value)
     if (tenant_id) {
@@ -78,10 +87,37 @@ export const useAuthStore = defineStore('auth', () => {
     }
     try {
       const me = await api.get('/api/v1/auth/me')
-      applyMe({ ...me, username: me.username || res.username || username })
+      applyMe({ ...me, username: me.username || res.username || fallbackUsername })
     } catch {
       // auth/me might fail after login — still considered logged in
     }
+    return true
+  }
+
+  async function login({ tenant_id, tenant_slug, username, password }) {
+    const payload = { username, password }
+    if (tenant_id) payload.tenant_id = tenant_id
+    if (tenant_slug) payload.tenant_slug = tenant_slug
+    const res = await api.post('/api/v1/auth/login', payload)
+    // 开启谷歌验证码时后端返回 202：只有挑战票据，没有访问令牌。
+    if (res && res.mfa_required && res.challenge_token) {
+      return {
+        mfa_required: true,
+        challenge_token: res.challenge_token,
+        expires_in: res.expires_in || 300,
+        methods: Array.isArray(res.methods) ? res.methods : ['totp']
+      }
+    }
+    await applySession(res, tenant_id, username)
+    return res
+  }
+
+  /** 用一次性挑战票据 + 验证码（或恢复码）完成登录第二步。 */
+  async function loginWithMFA({ challenge_token, code, recovery_code }) {
+    const res = await api.post('/api/v1/auth/mfa/challenge', {
+      challenge_token, code: code || '', recovery_code: recovery_code || ''
+    })
+    if (!await applySession(res, '', '')) throw new Error('invalid_mfa_response')
     return res
   }
 
@@ -96,5 +132,6 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(TENANT_KEY)
   }
 
-  return { token, user, tenantId, roles, permissions, username, isAuthenticated, login, logout, refreshMe, can }
+  return { token, user, tenantId, roles, permissions, username, isAuthenticated,
+    login, loginWithMFA, logout, refreshMe, can }
 })

@@ -81,7 +81,9 @@ const messages = {
     tasks: '任务中心',
     notifications: '通知中心',
     users: '用户管理',
+    roles: '角色管理',
     permissions: '权限策略',
+    auditLogs: '审计与设置',
     home: '首页',
     consoleTitle: '控制台',
     notLoggedIn: '未登录',
@@ -102,7 +104,19 @@ const messages = {
     okText: '知道了',
     tzSwitched: '已切换显示时区',
     confirmText: '确定',
-    cancelText: '取消'
+    cancelText: '取消',
+    // Phase 1 导航 / 权限矩阵新增的框架级语义键（业务文案统一走 TEXT_CATALOG）。
+    groupWorkspace: '工作台',
+    groupBusiness: '业务中心',
+    groupAccess: '访问与权限',
+    commandPalette: '命令面板',
+    forbidden: '无权访问',
+    registrationReview: '注册审核',
+    events: '事件中心',
+    // 阶段 9 用户扩展：主体类型、谷歌验证码与其它平台授权登录。
+    userExtensions: '用户扩展',
+    userMfa: '谷歌验证码',
+    externalIdentity: '其它平台授权'
   },
   'en': {
     dir: 'ltr',
@@ -142,7 +156,9 @@ const messages = {
     tasks: 'Tasks',
     notifications: 'Notifications',
     users: 'Users',
+    roles: 'Roles',
     permissions: 'Permissions',
+    auditLogs: 'Audit & settings',
     home: 'Home',
     consoleTitle: 'Console',
     notLoggedIn: 'Not signed in',
@@ -163,7 +179,17 @@ const messages = {
     okText: 'OK',
     tzSwitched: 'Display time zone updated',
     confirmText: 'Confirm',
-    cancelText: 'Cancel'
+    cancelText: 'Cancel',
+    groupWorkspace: 'Workspace',
+    groupBusiness: 'Business',
+    groupAccess: 'Access control',
+    commandPalette: 'Command palette',
+    forbidden: 'Forbidden',
+    registrationReview: 'Registration review',
+    events: 'Events',
+    userExtensions: 'User extensions',
+    userMfa: 'Authenticator (TOTP)',
+    externalIdentity: 'External sign-in'
   }
 }
 

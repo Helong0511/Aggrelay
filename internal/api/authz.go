@@ -38,12 +38,20 @@ type AuthzUserStore interface {
 	FindByID(ctx context.Context, tenantID, id string) (*user.User, error)
 }
 
+// RoleCatalog 抽象角色定义查询。阶段 8 起角色可由租户自定义，
+// 写入口必须查库确认角色已登记且启用，不能只依赖内置角色白名单。
+// 未注入时退回内置角色白名单，保证精简档位与既有测试行为不变。
+type RoleCatalog interface {
+	RoleDefined(ctx context.Context, tenantID, name string) (bool, error)
+}
+
 // AuthzHandler 处理租户内的角色绑定与权限授予。租户只取令牌声明，
 // 不接受客户端传入的租户参数。
 type AuthzHandler struct {
 	manager AuthzManager
 	lister  AuthzLister
 	users   AuthzUserStore
+	roles   RoleCatalog
 	audit   audit.Recorder
 }
 
@@ -63,6 +71,40 @@ func NewAuthzHandler(manager AuthzManager, recorder audit.Recorder) (*AuthzHandl
 func (h *AuthzHandler) WithUsers(store AuthzUserStore) *AuthzHandler {
 	h.users = store
 	return h
+}
+
+// WithRoleCatalog 注入角色定义查询，使自定义角色可用于角色绑定与权限授予。
+func (h *AuthzHandler) WithRoleCatalog(catalog RoleCatalog) *AuthzHandler {
+	h.roles = catalog
+	return h
+}
+
+// resolveRole 规范化角色名并按已登记的角色定义校验；未注入目录时回退内置白名单。
+func (h *AuthzHandler) resolveRole(w http.ResponseWriter, r *http.Request,
+	claims *auth.Claims, raw string) (string, bool) {
+	role, ok := authz.NormalizeRole(raw)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "角色名格式不合法")
+		return "", false
+	}
+	if h.roles == nil {
+		if !authz.IsKnownRole(role) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是 admin、member 或 viewer")
+			return "", false
+		}
+		return role, true
+	}
+	defined, err := h.roles.RoleDefined(r.Context(), claims.TenantID, role)
+	if err != nil {
+		logx.WithContext(r.Context()).Errorf("校验角色定义失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return "", false
+	}
+	if !defined {
+		writeError(w, http.StatusBadRequest, "invalid_request", "角色未在角色定义中登记或已停用")
+		return "", false
+	}
+	return role, true
 }
 
 type roleBindingRequest struct {
@@ -86,7 +128,12 @@ func (h *AuthzHandler) GrantRole(w http.ResponseWriter, r *http.Request) {
 	if !decodeAuthzBody(w, r, &req) {
 		return
 	}
-	userID, role, ok := validateRoleBinding(w, req)
+	userID, ok := normalizeUserID(req.UserID)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "user_id 必须为 UUID")
+		return
+	}
+	role, ok := h.resolveRole(w, r, claims, req.Role)
 	if !ok {
 		return
 	}
@@ -105,7 +152,12 @@ func (h *AuthzHandler) RevokeRole(w http.ResponseWriter, r *http.Request) {
 	if !decodeAuthzBody(w, r, &req) {
 		return
 	}
-	userID, role, ok := validateRoleBinding(w, req)
+	userID, ok := normalizeUserID(req.UserID)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "user_id 必须为 UUID")
+		return
+	}
+	role, ok := h.resolveRole(w, r, claims, req.Role)
 	if !ok {
 		return
 	}
@@ -124,8 +176,14 @@ func (h *AuthzHandler) GrantPermission(w http.ResponseWriter, r *http.Request) {
 	if !decodeAuthzBody(w, r, &req) {
 		return
 	}
-	role, obj, act, ok := validatePermission(w, req)
+	role, ok := h.resolveRole(w, r, claims, req.Role)
 	if !ok {
+		return
+	}
+	obj, act, ok := authz.NormalizePermission(req.Object, req.Action)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"object 必须以 / 开头且不超过 256 字节，action 不能为空且不超过 32 字节")
 		return
 	}
 	h.change(w, r, claims, audit.ActionPermissionGrant, permissionReason(role, obj, act), func() error {
@@ -143,8 +201,14 @@ func (h *AuthzHandler) RevokePermission(w http.ResponseWriter, r *http.Request) 
 	if !decodeAuthzBody(w, r, &req) {
 		return
 	}
-	role, obj, act, ok := validatePermission(w, req)
+	role, ok := h.resolveRole(w, r, claims, req.Role)
 	if !ok {
+		return
+	}
+	obj, act, ok := authz.NormalizePermission(req.Object, req.Action)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"object 必须以 / 开头且不超过 256 字节，action 不能为空且不超过 32 字节")
 		return
 	}
 	h.change(w, r, claims, audit.ActionPermissionRevoke, permissionReason(role, obj, act), func() error {

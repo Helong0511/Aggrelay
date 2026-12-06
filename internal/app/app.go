@@ -37,12 +37,14 @@ import (
 	"aggrelay/internal/idempotency"
 	"aggrelay/internal/notify"
 	"aggrelay/internal/ratelimit"
+	"aggrelay/internal/rbac"
 	"aggrelay/internal/registration"
 	"aggrelay/internal/storage"
 	"aggrelay/internal/task"
 	"aggrelay/internal/tenant"
 	"aggrelay/internal/upload"
 	"aggrelay/internal/user"
+	"aggrelay/internal/userx"
 	"aggrelay/internal/webhook"
 )
 
@@ -196,6 +198,35 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	authzHandler.WithUsers(userStore)
+	// 阶段 8：用户 / 角色 / 功能设置统一走主库；写操作在事务内改 casbin_rule 并写审计，
+	// 提交后由 enforcer.Reload() 让当前实例的内存模型与数据库事实源对齐。
+	adminStore := rbac.NewStore(sqlDB)
+	authzHandler.WithRoleCatalog(adminStore)
+	adminHandler, err := api.NewAdminHandler(adminStore, enforcer)
+	if err != nil {
+		return nil, err
+	}
+	// 阶段 9：用户扩展（主体类型 / TOTP / 其它平台身份）与登录二步。
+	// 主密钥只从环境变量解析，TOTP 共享密钥以 AES-256-GCM 密文入库，挑战票据用独立派生密钥签名。
+	mfaCipher, err := userx.NewSecretCipher(cfg.Auth.JWTSecret())
+	if err != nil {
+		return nil, err
+	}
+	challengeTickets, err := userx.NewTicketManager(cfg.Auth.JWTSecret())
+	if err != nil {
+		return nil, err
+	}
+	extensionStore := userx.NewStore(sqlDB, mfaCipher)
+	extensionHandler, err := api.NewExtensionHandler(extensionStore, cfg.Auth.JWTIssuer)
+	if err != nil {
+		return nil, err
+	}
+	challengeHandler, err := api.NewMFAChallengeHandler(extensionStore, challengeTickets,
+		issuer, cfg.Auth.JWTTTL(), recorder)
+	if err != nil {
+		return nil, err
+	}
+	loginHandler.WithMFA(extensionStore, challengeTickets)
 	registrationStore := registration.NewPostgresStore(sqlDB)
 	registrationHandler, err := api.NewRegistrationHandler(registrationStore, userStore, tenantStore, enforcer, recorder)
 	if err != nil {
@@ -349,6 +380,62 @@ func New(cfg *config.Config) (*App, error) {
 			Handler: permitted("/api/v1/authz/permissions", http.MethodGet, authzHandler.ListPermissions)},
 		{Method: http.MethodDelete, Path: "/api/v1/authz/permissions",
 			Handler: permitted("/api/v1/authz/permissions", http.MethodDelete, idempotent(authzHandler.RevokePermission))},
+		// ---- 阶段 8：用户 / 角色 / 功能点 / 审计设置（全部由 permitted() 强制授权）----
+		{Method: http.MethodGet, Path: "/api/v1/roles",
+			Handler: permitted("/api/v1/roles", http.MethodGet, adminHandler.ListRoles)},
+		{Method: http.MethodPost, Path: "/api/v1/roles",
+			Handler: permitted("/api/v1/roles", http.MethodPost, idempotent(adminHandler.CreateRole))},
+		{Method: http.MethodPut, Path: "/api/v1/roles/:name",
+			Handler: permitted("/api/v1/roles", http.MethodPut, idempotent(adminHandler.UpdateRole))},
+		{Method: http.MethodDelete, Path: "/api/v1/roles/:name",
+			Handler: permitted("/api/v1/roles", http.MethodDelete, idempotent(adminHandler.DeleteRole))},
+		{Method: http.MethodPut, Path: "/api/v1/roles/:name/permissions",
+			Handler: permitted("/api/v1/authz/permissions", http.MethodPut, idempotent(adminHandler.SetRolePermissions))},
+		{Method: http.MethodGet, Path: "/api/v1/permission-catalog",
+			Handler: permitted("/api/v1/permission-catalog", http.MethodGet, adminHandler.ListPermissionCatalog)},
+		{Method: http.MethodPut, Path: "/api/v1/permission-catalog/:id",
+			Handler: permitted("/api/v1/permission-catalog", http.MethodPut, idempotent(adminHandler.UpdatePermissionPoint))},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id",
+			Handler: permitted("/api/v1/users", http.MethodGet, adminHandler.GetUser)},
+		{Method: http.MethodPut, Path: "/api/v1/users/:id",
+			Handler: permitted("/api/v1/users", http.MethodPut, idempotent(adminHandler.UpdateUser))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/password",
+			Handler: permitted("/api/v1/users", http.MethodPost, idempotent(adminHandler.ResetPassword))},
+		{Method: http.MethodPut, Path: "/api/v1/users/:id/roles",
+			Handler: permitted("/api/v1/authz/roles", http.MethodPut, idempotent(adminHandler.SetUserRoles))},
+		{Method: http.MethodGet, Path: "/api/v1/audit-logs",
+			Handler: permitted("/api/v1/audit-logs", http.MethodGet, adminHandler.ListAudit)},
+		// ---- 阶段 9：用户主体类型、谷歌验证码与其它平台授权登录信息 ----
+		// 全部设置端点由 permitted() 强制授权；唯一公开的 challenge 端点只接受短期票据，
+		// 密码正确后不提前签发访问令牌。
+		{Method: http.MethodPost, Path: "/api/v1/auth/mfa/challenge",
+			Handler: limitAPI(ratelimit.MiddlewareWithEvents(loginLimiter, ratelimit.ClientKey, securityRecorder)(challengeHandler.ServeHTTP))},
+		{Method: http.MethodGet, Path: "/api/v1/user-extensions/catalog",
+			Handler: permitted("/api/v1/user-extensions", http.MethodGet, extensionHandler.Catalog)},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/extensions",
+			Handler: permitted("/api/v1/user-extensions", http.MethodGet, extensionHandler.GetExtensions)},
+		{Method: http.MethodPut, Path: "/api/v1/users/:id/extensions",
+			Handler: permitted("/api/v1/user-extensions", http.MethodPut, idempotent(extensionHandler.SetExtensions))},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/mfa",
+			Handler: permitted("/api/v1/user-mfa", http.MethodGet, extensionHandler.GetMFA)},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/mfa/totp",
+			Handler: permitted("/api/v1/user-mfa", http.MethodPost, idempotent(extensionHandler.GenerateTOTP))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/mfa/totp/confirm",
+			Handler: permitted("/api/v1/user-mfa", http.MethodPost, idempotent(extensionHandler.ConfirmTOTP))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/mfa/totp/verify",
+			Handler: permitted("/api/v1/user-mfa", http.MethodPost, idempotent(extensionHandler.VerifyTOTP))},
+		{Method: http.MethodPut, Path: "/api/v1/users/:id/mfa",
+			Handler: permitted("/api/v1/user-mfa", http.MethodPut, idempotent(extensionHandler.SetMFAEnabled))},
+		{Method: http.MethodDelete, Path: "/api/v1/users/:id/mfa",
+			Handler: permitted("/api/v1/user-mfa", http.MethodDelete, idempotent(extensionHandler.ResetMFA))},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/external-identities",
+			Handler: permitted("/api/v1/user-external-identities", http.MethodGet, extensionHandler.ListExternalIdentities)},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/external-identities",
+			Handler: permitted("/api/v1/user-external-identities", http.MethodPost, idempotent(extensionHandler.CreateExternalIdentity))},
+		{Method: http.MethodPut, Path: "/api/v1/users/:id/external-identities/:identity_id",
+			Handler: permitted("/api/v1/user-external-identities", http.MethodPut, idempotent(extensionHandler.UpdateExternalIdentity))},
+		{Method: http.MethodDelete, Path: "/api/v1/users/:id/external-identities/:identity_id",
+			Handler: permitted("/api/v1/user-external-identities", http.MethodDelete, idempotent(extensionHandler.DeleteExternalIdentity))},
 	}
 	streamRoutes := make([]rest.Route, 0, 4)
 

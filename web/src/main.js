@@ -19,6 +19,7 @@ import 'element-plus/dist/index.css'
 import logger from './utils/logger'
 import notify from './utils/notify'
 import { isExtensionSource, isExternalRuntimeError } from './utils/runtime-guard'
+import { permissionDirective } from './directives/permission'
 import { initLanguage, t } from './i18n'
 
 // 语言协商必须在挂载前完成：Element Plus 的 ElConfigProvider 与首屏文案依赖该结果。
@@ -73,10 +74,14 @@ app.use(router)
 app.use(ElementPlus)
 
 // Element Plus 图标 — 全量注册（当前体量可接受）
+// 导航注册表只存图标名字符串，靠这里的全局注册解析为组件，保持 config/ 零依赖。
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component)
 }
+
+// 按钮级权限统一入口；各视图不再各写一份 canManage 判断。
+app.directive('permission', permissionDirective)
 
 // Vue 组件级错误（渲染/setup 内的 throw）
 app.config.errorHandler = (err, instance, info) => {

@@ -52,6 +52,28 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/events", Action: "POST"},
 		{Object: "/api/v1/notifications", Action: "GET"},
 		{Object: "/api/v1/notifications", Action: "POST"},
+		// 阶段 8 新增的可配置接口：与 0016 功能清单、0017 admin 策略基线同源。
+		{Object: "/api/v1/users", Action: "PUT"},
+		{Object: "/api/v1/authz/roles", Action: "PUT"},
+		{Object: "/api/v1/authz/permissions", Action: "PUT"},
+		{Object: "/api/v1/roles", Action: "GET"},
+		{Object: "/api/v1/roles", Action: "POST"},
+		{Object: "/api/v1/roles", Action: "PUT"},
+		{Object: "/api/v1/roles", Action: "DELETE"},
+		{Object: "/api/v1/permission-catalog", Action: "GET"},
+		{Object: "/api/v1/permission-catalog", Action: "PUT"},
+		{Object: "/api/v1/audit-logs", Action: "GET"},
+		// 阶段 9：用户主体类型、谷歌验证码与其它平台授权登录信息。
+		{Object: "/api/v1/user-extensions", Action: "GET"},
+		{Object: "/api/v1/user-extensions", Action: "PUT"},
+		{Object: "/api/v1/user-mfa", Action: "GET"},
+		{Object: "/api/v1/user-mfa", Action: "POST"},
+		{Object: "/api/v1/user-mfa", Action: "PUT"},
+		{Object: "/api/v1/user-mfa", Action: "DELETE"},
+		{Object: "/api/v1/user-external-identities", Action: "GET"},
+		{Object: "/api/v1/user-external-identities", Action: "POST"},
+		{Object: "/api/v1/user-external-identities", Action: "PUT"},
+		{Object: "/api/v1/user-external-identities", Action: "DELETE"},
 	}
 }
 

@@ -1,0 +1,127 @@
+// Package api 的 mfa_challenge.go 完成登录的第二步：用挑战票据 + 谷歌验证码换取访问令牌。
+//
+// 安全边界：
+//   - 密码校验通过后，若用户开启了谷歌验证码，登录接口只返回 202 与短期挑战票据，
+//     绝不提前签发访问令牌；
+//   - 挑战票据经 HMAC-SHA256 签名、5 分钟有效，并在数据库事务内以 jti 一次性消费；
+//   - 验证码错误统一返回同一消息，避免通过错误差异枚举账号或状态。
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/zeromicro/go-zero/core/logx"
+
+	"aggrelay/internal/audit"
+	"aggrelay/internal/httpx"
+	"aggrelay/internal/userx"
+)
+
+// ChallengeVerifier 抽象登录二步校验，*userx.Store 已实现。
+type ChallengeVerifier interface {
+	VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code, recoveryCode string, now time.Time) error
+}
+
+// MFAChallengeHandler 用挑战票据换取访问令牌。
+type MFAChallengeHandler struct {
+	store   ChallengeVerifier
+	tickets *userx.TicketManager
+	issuer  TokenIssuer
+	ttl     time.Duration
+	audit   audit.Recorder
+	now     func() time.Time
+}
+
+// NewMFAChallengeHandler 构造登录二步处理器。
+func NewMFAChallengeHandler(store ChallengeVerifier, tickets *userx.TicketManager,
+	issuer TokenIssuer, ttl time.Duration, recorder audit.Recorder) (*MFAChallengeHandler, error) {
+	if store == nil || tickets == nil || issuer == nil || ttl <= 0 {
+		return nil, errors.New("登录二步处理器依赖不能为空")
+	}
+	return &MFAChallengeHandler{
+		store: store, tickets: tickets, issuer: issuer, ttl: ttl,
+		audit: recorder, now: time.Now,
+	}, nil
+}
+
+type mfaChallengeRequest struct {
+	ChallengeToken string `json:"challenge_token"`
+	Code           string `json:"code"`
+	RecoveryCode   string `json:"recovery_code"`
+}
+
+// ServeHTTP POST /api/v1/auth/mfa/challenge
+func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+	var req mfaChallengeRequest
+	if err := httpx.DecodeBody(w, r, maxLoginBodyBytes, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
+		return
+	}
+	req.Code, req.RecoveryCode = strings.TrimSpace(req.Code), strings.TrimSpace(req.RecoveryCode)
+	if req.ChallengeToken == "" || (req.Code == "" && req.RecoveryCode == "") {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请提供挑战票据与验证码或恢复码")
+		return
+	}
+	ticket, err := h.tickets.Parse(strings.TrimSpace(req.ChallengeToken))
+	if err != nil {
+		h.record(r, "", "", audit.ResultFailure, "invalid_challenge_ticket")
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "挑战票据无效或已过期")
+		return
+	}
+	if err := h.store.VerifyLoginMFA(r.Context(), ticket.TenantID, ticket.UserID,
+		ticket.JTI, req.Code, req.RecoveryCode, h.now()); err != nil {
+		h.record(r, ticket.TenantID, ticket.UserID, audit.ResultFailure, "invalid_mfa_code")
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "验证码无效或挑战票据已被使用")
+		return
+	}
+	token, err := h.issueToken(ticket)
+	if err != nil {
+		logx.WithContext(r.Context()).Errorf("登录二步签发令牌失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+	h.record(r, ticket.TenantID, ticket.UserID, audit.ResultSuccess, "mfa_verified")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	writeJSON(w, http.StatusOK, loginResponse{
+		Token:     token,
+		TokenType: "Bearer",
+		ExpiresIn: int64(h.ttl / time.Second),
+		Username:  ticket.Username,
+	})
+}
+
+func (h *MFAChallengeHandler) issueToken(ticket *userx.ChallengeTicket) (string, error) {
+	if issuer, ok := h.issuer.(interface {
+		IssueFor(tenantID, userID, username string, now time.Time) (string, error)
+	}); ok {
+		return issuer.IssueFor(ticket.TenantID, ticket.UserID, ticket.Username, h.now())
+	}
+	return h.issuer.Issue(ticket.TenantID, ticket.UserID, h.now())
+}
+
+func (h *MFAChallengeHandler) record(r *http.Request, tenantID, userID, result, reason string) {
+	if h.audit == nil {
+		return
+	}
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	defer cancel()
+	event := audit.Event{
+		TenantID:  tenantID,
+		UserID:    userID,
+		Action:    audit.ActionLogin,
+		Resource:  audit.ResourceSession,
+		Result:    result,
+		Reason:    reason,
+		ClientIP:  clientIP(r),
+		UserAgent: r.UserAgent(),
+		RequestID: httpx.RequestIDFromContext(r.Context()),
+	}
+	if err := h.audit.Record(ctx, event); err != nil {
+		logx.WithContext(r.Context()).Errorf("写入登录二步审计失败: %v", err)
+	}
+}

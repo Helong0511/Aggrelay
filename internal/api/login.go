@@ -17,6 +17,7 @@ import (
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/tenant"
 	"aggrelay/internal/user"
+	"aggrelay/internal/userx"
 )
 
 const (
@@ -42,6 +43,16 @@ type LoginStore interface {
 	FindByUsername(ctx context.Context, tenantID, username string) (*user.User, error)
 }
 
+// MFAStateReader 判断用户是否开启了谷歌验证码；未注入时登录保持原有单步行为。
+type MFAStateReader interface {
+	MFAEnabled(ctx context.Context, tenantID, userID string) (bool, error)
+}
+
+// ChallengeTicketIssuer 签发登录二步的短期挑战票据。
+type ChallengeTicketIssuer interface {
+	Issue(tenantID, userID, username string) (string, error)
+}
+
 // LoginHandler 处理租户内用户名密码登录。
 type LoginHandler struct {
 	store     LoginStore
@@ -51,11 +62,20 @@ type LoginHandler struct {
 	ttl       time.Duration
 	dummyHash string
 	now       func() time.Time
+	mfa       MFAStateReader
+	tickets   ChallengeTicketIssuer
 }
 
 // WithTenantResolver 注入组织解析器，使登录可以仅凭用户名密码完成。
 func (h *LoginHandler) WithTenantResolver(resolver TenantResolver) *LoginHandler {
 	h.tenants = resolver
+	return h
+}
+
+// WithMFA 注入谷歌验证码状态读取与挑战票据签发；两者必须同时提供才启用二步登录。
+// 该注入是可选的：未接入用户扩展存储的平台（或未运行的测试替身）保持原有单步登录。
+func (h *LoginHandler) WithMFA(reader MFAStateReader, tickets ChallengeTicketIssuer) *LoginHandler {
+	h.mfa, h.tickets = reader, tickets
 	return h
 }
 
@@ -95,6 +115,15 @@ type loginResponse struct {
 	TokenType string `json:"token_type"`
 	ExpiresIn int64  `json:"expires_in"`
 	Username  string `json:"username"`
+}
+
+// mfaRequiredResponse 是密码正确但还需谷歌验证码时的 202 响应，绝不含访问令牌。
+type mfaRequiredResponse struct {
+	MFARequired    bool     `json:"mfa_required"`
+	ChallengeToken string   `json:"challenge_token"`
+	TokenType      string   `json:"token_type"`
+	ExpiresIn      int64    `json:"expires_in"`
+	Methods        []string `json:"methods"`
 }
 
 // Login 校验凭据并签发访问令牌。任何凭据失败都返回同一消息，避免用户枚举。
@@ -158,6 +187,35 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if !matched || !u.Active() {
 		h.reject(w, r, tenantID)
 		return
+	}
+
+	// 开启谷歌验证码的用户必须完成第二步：此处只签发短期挑战票据，
+	// 不签发访问令牌，避免 MFA 形同虚设。
+	if h.mfa != nil && h.tickets != nil {
+		enabled, err := h.mfa.MFAEnabled(r.Context(), u.TenantID, u.ID)
+		if err != nil {
+			logx.WithContext(r.Context()).Errorf("查询谷歌验证码状态失败: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+			return
+		}
+		if enabled {
+			ticket, err := h.tickets.Issue(u.TenantID, u.ID, u.Username)
+			if err != nil {
+				logx.WithContext(r.Context()).Errorf("签发登录挑战票据失败: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+				return
+			}
+			h.record(r, u.TenantID, u.ID, audit.ResultSuccess, "mfa_required")
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			writeJSON(w, http.StatusAccepted, mfaRequiredResponse{
+				MFARequired:    true,
+				ChallengeToken: ticket,
+				TokenType:      "mfa_challenge",
+				ExpiresIn:      int64(userx.ChallengeTTL / time.Second),
+				Methods:        []string{"totp", "recovery_code"},
+			})
+			return
+		}
 	}
 
 	token, err := h.issueToken(u)

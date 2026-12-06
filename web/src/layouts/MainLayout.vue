@@ -10,9 +10,12 @@
         </div>
       </div>
       <el-menu :default-active="activeMenu" router class="side-menu">
-        <el-menu-item v-for="m in menuItems" :key="m.index" :index="m.index">
-          <el-icon><component :is="m.icon" /></el-icon><span>{{ m.label }}</span>
-        </el-menu-item>
+        <el-menu-item-group v-for="group in menuGroups" :key="group.key">
+          <template #title>{{ t(group.key) }}</template>
+          <el-menu-item v-for="m in group.items" :key="m.path" :index="m.path">
+            <el-icon><component :is="m.icon" /></el-icon><span>{{ t(m.labelKey) }}</span>
+          </el-menu-item>
+        </el-menu-item-group>
       </el-menu>
       <div class="sidebar-footer">
         <span class="env-dot" :class="{ warn: isTest }"></span>{{ envText }}
@@ -37,9 +40,12 @@
           </div>
         </div>
         <el-menu :default-active="activeMenu" router class="side-menu" @select="drawerOpen = false">
-          <el-menu-item v-for="m in menuItems" :key="m.index" :index="m.index">
-            <el-icon><component :is="m.icon" /></el-icon><span>{{ m.label }}</span>
-          </el-menu-item>
+          <el-menu-item-group v-for="group in menuGroups" :key="group.key">
+            <template #title>{{ t(group.key) }}</template>
+            <el-menu-item v-for="m in group.items" :key="m.path" :index="m.path">
+              <el-icon><component :is="m.icon" /></el-icon><span>{{ t(m.labelKey) }}</span>
+            </el-menu-item>
+          </el-menu-item-group>
         </el-menu>
         <div class="drawer-footer">
           <div class="tz-row">
@@ -75,11 +81,17 @@
           <span v-if="isMobile" class="flat-title">{{ currentTitle || t('consoleTitle') }}</span>
           <el-breadcrumb v-else separator="/" class="crumb">
             <el-breadcrumb-item :to="{ path: '/dashboard' }">{{ t('home') }}</el-breadcrumb-item>
+            <el-breadcrumb-item v-if="currentGroupKey">{{ t(currentGroupKey) }}</el-breadcrumb-item>
             <el-breadcrumb-item v-if="route.path !== '/dashboard'">{{ currentTitle }}</el-breadcrumb-item>
           </el-breadcrumb>
         </div>
 
         <div class="topbar-right">
+          <button class="palette-trigger" type="button" :aria-label="t('commandPalette')" @click="paletteOpen = true">
+            <el-icon><Search /></el-icon>
+            <span v-if="!isMobile">{{ t('commandPalette') }}</span>
+            <kbd v-if="!isMobile">Ctrl K</kbd>
+          </button>
           <span v-if="isTest" class="env-tag">{{ t('testEnv') }}</span>
 
           <!-- 语言切换入口对桌面与移动端同时可见；新增语言经 registerMessages 后自动出现。 -->
@@ -139,6 +151,7 @@
         </router-view>
       </el-main>
     </el-container>
+    <CommandPalette v-model="paletteOpen" />
   </el-container>
 </template>
 
@@ -146,10 +159,12 @@
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { DataAnalysis, FolderOpened, List, Bell, User, Key, ArrowDown, SwitchButton, Clock, Menu } from '@element-plus/icons-vue'
+import { ArrowDown, SwitchButton, Clock, Menu, Search } from '@element-plus/icons-vue'
 import notify from '../utils/notify'
 import { useAuthStore } from '../stores/auth'
 import { isTestEnvironment } from '../utils/env'
+import { navigationGroups, findNavItem, isNavVisible } from '../config/navigation'
+import CommandPalette from '../components/CommandPalette.vue'
 import { TIMEZONES, timezone, setTimezone, formatDateTime } from '../utils/datetime'
 import { t, setLanguage, currentLanguage, languageOptions } from '../i18n'
 
@@ -170,17 +185,13 @@ const contentRef = ref(null)
 // 仅缓存带筛选/分页的工作区页面，避免用户管理、权限页出现跨页过期数据
 const cachedViews = ['Files', 'Tasks', 'Notifications']
 
-const menuItems = computed(() => {
-  const items = [
-    { index: '/dashboard', icon: DataAnalysis, label: t('dashboard') },
-    { index: '/files', icon: FolderOpened, label: t('files') },
-    { index: '/tasks', icon: List, label: t('tasks') },
-    { index: '/notifications', icon: Bell, label: t('notifications') }
-  ]
-  if (auth.can('/api/v1/users', 'POST')) items.push({ index: '/users', icon: User, label: t('users') })
-  if (auth.can('/api/v1/authz/permissions', 'GET')) items.push({ index: '/permissions', icon: Key, label: t('permissions') })
-  return items
-})
+// 菜单、路由、守卫、面包屑与命令面板共用 config/navigation.js 单一注册表；
+// 此处只按权限过滤并分组，无权项直接隐藏（解释由 /403 页面承担）。
+const menuGroups = computed(() => navigationGroups()
+  .map((group) => ({ ...group, items: group.items.filter((item) => isNavVisible(item, auth.can)) }))
+  .filter((group) => group.items.length > 0))
+const currentGroupKey = computed(() => findNavItem(route.path)?.group || '')
+const paletteOpen = ref(false)
 
 // 移动端判定：≤768px 时侧栏抽屉化、隐藏面包屑与时区选择（时区移入抽屉）
 const mql = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 768px)') : null
@@ -232,6 +243,35 @@ async function handleLogout() {
 
 <style scoped>
 .layout { height: 100vh; }
+/* 分组导航标题：可辨识但不抢菜单项视觉焦点，窄屏抽屉同样适用。 */
+.side-menu :deep(.el-menu-item-group__title) {
+  padding: 10px 20px 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  letter-spacing: 0.04em;
+}
+.palette-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.palette-trigger:hover { background: var(--bg-hover); }
+.palette-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.palette-trigger kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--fg-muted);
+}
 /* 语言切换按钮：与顶栏控件等高，长语言名允许换行而不挤压相邻元素。 */
 .lang-btn {
   border: 1px solid var(--border-strong);

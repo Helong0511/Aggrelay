@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -30,8 +31,9 @@ var (
 
 // Enforcer 以租户 domain 隔离角色和策略，未匹配任何策略时默认拒绝。
 type Enforcer struct {
-	mu sync.RWMutex
-	e  *casbin.Enforcer
+	mu      sync.RWMutex
+	e       *casbin.Enforcer
+	adapter persist.Adapter
 }
 
 // New 使用内置模型构造纯内存授权器，初始没有任何策略，写操作不持久化。
@@ -55,7 +57,7 @@ func NewWithAdapter(adapter persist.Adapter) (*Enforcer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化授权器失败: %w", err)
 	}
-	return &Enforcer{e: e}, nil
+	return &Enforcer{e: e, adapter: adapter}, nil
 }
 
 // GrantRole 在指定租户内为用户绑定角色，角色不能跨租户复用。
@@ -210,6 +212,8 @@ const (
 )
 
 // IsKnownRole 判断角色是否为内置角色。
+// 阶段 8 起角色可由租户自定义；本函数只用于「内置角色」判定与缺省回退，
+// 不能作为写入口的唯一白名单（写入口改用 RoleCatalog 查库）。
 func IsKnownRole(role string) bool {
 	switch role {
 	case RoleAdmin, RoleMember, RoleViewer:
@@ -217,6 +221,53 @@ func IsKnownRole(role string) bool {
 	default:
 		return false
 	}
+}
+
+// BuiltinRoles 返回全部内置角色名，供迁移回填与门禁比对使用。
+func BuiltinRoles() []string {
+	return []string{RoleAdmin, RoleMember, RoleViewer}
+}
+
+// RolesForUser 直接返回用户在指定租户内的角色绑定，不依赖权限策略。
+// 旧实现由 permissions 反推 roles：角色存在但尚未配置任何策略时 roles 会为空，
+// 导致前端把有角色的用户误判为「无角色」。此处以 g 分组策略为唯一权威。
+func (a *Enforcer) RolesForUser(tenantID, userID string) ([]string, error) {
+	if err := validateTenantUser(tenantID, userID); err != nil {
+		return nil, err
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	raw, err := a.e.GetNamedGroupingPolicy("g")
+	if err != nil {
+		return nil, fmt.Errorf("读取角色绑定失败: %w", err)
+	}
+	seen := make(map[string]struct{})
+	for _, rule := range raw {
+		// g 规则格式：用户, 角色, 租户
+		if len(rule) >= 3 && rule[0] == userID && rule[2] == tenantID {
+			seen[rule[1]] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for role := range seen {
+		out = append(out, role)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// Reload 从适配器重新加载全部策略，使事务化直写 casbin_rule 的变更立即生效。
+// 纯内存模式（无适配器）没有外部事实源，直接返回 nil。
+func (a *Enforcer) Reload() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.adapter == nil {
+		return nil
+	}
+	if err := a.e.LoadPolicy(); err != nil {
+		return fmt.Errorf("重新加载授权策略失败: %w", err)
+	}
+	return nil
 }
 
 // PermissionsForUser 返回用户在指定租户内通过角色获得的全部权限。

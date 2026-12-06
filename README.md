@@ -57,9 +57,12 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 - 「测试环境」徽标**仅在 Windows 浏览器 + 无域名的本机回环地址**（`localhost` / `127.*` / `::1`）显示；测试服务器（IP 访问）、正式域名、移动端 / 非 Windows 客户端一律不显示。判定内核 `web/src/utils/env-core.js` 可在 CI 无前端依赖下真实执行，由 G7-09 判定矩阵锁定；该标记只影响 UI，不参与权限 / API / 数据决策，详见[跨浏览器与移动端兼容规范](docs/standards/跨浏览器与移动端兼容规范.md)第 6 节。
 - 移动端回归脚本 `mobile_test.cjs` 由环境变量提供凭据与目标：`AGGRELAY_TEST_USER` / `AGGRELAY_TEST_PASSWORD` / `AGGRELAY_WEB_BASE_URL` / `AGGRELAY_EDGE_PATH`；脚本不含内置口令，缺少口令会直接退出。
 - `.gitignore` 已忽略 `node_modules/`、`dist/`、`dist-secure.tar.gz` 与前端回归产物 `web/shots/`。
-- 全站文案以中文源文案为稳定键（`web/src/i18n/text-catalog.js`，259 键），业务视图与工具模块统一经 `t()` / `$t()`；语言契约与后端 `internal/i18n` 对齐，模块顶层文案延迟求值，G8 门禁覆盖全站迁移与运行时查找内核。**浏览器级桌面 / 移动 / RTL 伪语言回归仍未执行**，详见[多区域适配规范](docs/standards/多区域适配规范.md)。
+- 全站文案以中文源文案为稳定键（`web/src/i18n/text-catalog.js`，503 键），业务视图与工具模块统一经 `t()` / `$t()`；语言契约与后端 `internal/i18n` 对齐，模块顶层文案延迟求值，G8 门禁覆盖全站迁移与运行时查找内核。**浏览器级桌面 / 移动 / RTL 伪语言回归仍未执行**，详见[多区域适配规范](docs/standards/多区域适配规范.md)。
+- 用户主体模型与扩展能力（阶段 9）：平台用户（用户 / 管理员 / 财务 / 营运 / 操作员）与代理 / 客户 / 下游统统归 `users` 表管理，`subject_type` 只作分类，角色只描述权限；用户可配置主体类型、上级归属、外部编号与扩展属性，谷歌验证码支持密钥生成 / 首次验证 / 日常验证 / 开关 / 强制重置 / 登录二步，并可登记其它平台授权登录信息与公开资料。全部设置事务化并同事务写审计，G16 门禁锁定不变性，详见[用户主体类型与扩展能力规范](docs/standards/用户主体类型与扩展能力规范.md)。
 - 跨浏览器与移动端：全站禁用 `unload` / `beforeunload`，生命周期统一走 `pagehide` / `visibilitychange`；浏览器扩展注入的错误由 `web/src/utils/runtime-guard.js` 隔离出业务错误通道；移动端补齐 `viewport-fit=cover`、`env(safe-area-inset-*)` 与字号稳定；Nginx 与 API 的 `Permissions-Policy` 逐字一致，由 G11 门禁锁定。**真机 / 浏览器级回归仍未执行**，详见[跨浏览器与移动端兼容规范](docs/standards/跨浏览器与移动端兼容规范.md)。
 - 并发、缓存与分页：键集游标（严格 `<` + `(created_at, id)` 唯一排序键 + 微秒精度 + 查询条件指纹）取代 OFFSET，六个列表 API 入口校验游标绑定；连续翻页强制走主库，避免复制延迟漏数；`internal/cache/guard.go` 提供空值缓存 / singleflight / TTL 抖动 / 提交后失效标准件；前端 `web/src/composables/useList.js` 游标优先并带请求竞态防护。G12 / G13 门禁锁定不变量，**真实集群与压测未执行**，详见[并发、缓存与分页一致性规范](docs/standards/并发缓存与分页一致性规范.md)。
+- 菜单与权限：`web/src/config/navigation.js` 是菜单、路由、守卫、面包屑、命令面板的唯一数据源；分组菜单 + `/403` 解释页替代静默跳转；`v-permission` 统一按钮级显隐；`web/src/config/permission-catalog.js` 与后端 `permitted()` 路由由 G14/G15 双向比对。**前端隐藏不是授权**，服务端 `permitted()` 仍是唯一边界。详见[前端信息架构与权限管理规范](docs/standards/前端信息架构与权限管理规范.md)。
+- 用户 / 角色 / 功能全可配置（阶段 8）：`roles` 与 `permission_catalog` 表提供角色与功能点元数据（授权事实源仍是 `casbin_rule`）；用户支持显示名、邮箱、电话、语言、时区、备注、状态、改密标记、多角色与密码重置；角色支持新建、编辑、删除与权限整组替换；功能点标签/说明/分组/敏感标记/排序/展示开关可编辑。所有设置变更与批量授权在**单个数据库事务**内完成并同事务写 `audit_logs` 前后快照；写入口拒绝未登记的幽灵角色与幽灵策略。0016/0017 补齐约束、部分索引、`updated_at` 触发器与脱敏只读视图，G15 锁定四类清单同源与 Casbin p/g 列序。多实例策略同步、角色继承、SoD 与数据级权限**尚未实现**。详见[用户角色功能设置与数据库规范](docs/standards/用户角色功能设置与数据库规范.md)与[综合验证报告](docs/reports/verification/20261206-用户角色功能设置与数据库优化验证.md)。
 
 ## 文档入口
 
@@ -71,6 +74,9 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 - [整机资源预算](docs/deployment/整机资源预算.md)
 - [数据库连接架构](docs/database/数据库连接架构.md)
 - [阶段门禁](docs/standards/阶段门禁.md)
+- [前端信息架构与权限管理规范](docs/standards/前端信息架构与权限管理规范.md)
+- [用户角色功能设置与数据库规范](docs/standards/用户角色功能设置与数据库规范.md)
+- [前端菜单与 RBAC 体验评估](docs/reports/verification/20261206-前端菜单与RBAC体验评估.md)
 - [测试策略](docs/testing/测试策略.md)
 - [测试入口](tests/README.md)
 - [Go 服务骨架](docs/components/backend/Go服务骨架.md)
@@ -89,7 +95,7 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/check-env.ps1
-node --test tests/gates/*.test.mjs   # G1～G13 全量静态门禁
+node --test tests/gates/*.test.mjs   # G1～G16 全量静态门禁
 go build ./...
 go vet ./...
 go test ./...

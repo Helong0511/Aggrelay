@@ -63,6 +63,12 @@ jobs:
         run: node --test tests/gates/concurrency-cache.test.mjs
       - name: G13 分页一致性与架构层门禁
         run: node --test tests/gates/pagination.test.mjs
+      - name: G14 管理后台信息架构与权限管理 UI 门禁
+        run: node --test tests/gates/admin-ia.test.mjs
+      - name: G15 用户/角色/功能设置与数据库结构门禁
+        run: node --test tests/gates/admin-rbac.test.mjs
+      - name: G16 用户主体类型与扩展能力门禁
+        run: node --test tests/gates/user-extensions.test.mjs
       - name: 明确证据边界
         run: echo "Static gates passed; native Ubuntu service validation and full G3 remain unexecuted."
 

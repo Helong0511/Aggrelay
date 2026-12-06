@@ -28,7 +28,7 @@
         </div>
       </div>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleSubmit">
+      <el-form v-if="!mfaChallenge" ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleSubmit">
         <el-form-item prop="username" :label="t('usernameLabel')">
           <el-input v-model="form.username" size="large" :placeholder="t('usernamePlaceholder')" autocomplete="username" @keyup.enter="handleSubmit">
             <template #prefix><el-icon><User /></el-icon></template>
@@ -52,6 +52,33 @@
         <el-button type="primary" size="large" class="submit-btn" :loading="loading" @click="handleSubmit">
           {{ loading ? t('submitting') : t('submit') }}
         </el-button>
+      </el-form>
+
+      <!-- 开启谷歌验证码时的第二步：只持有短期挑战票据，尚未拿到访问令牌。 -->
+      <el-form v-else label-position="top" @submit.prevent="handleSubmit">
+        <div class="mfa-head">
+          <div class="mfa-title">{{ $t('需要二次验证') }}</div>
+          <p class="mfa-hint">{{ $t('该账号已开启谷歌验证码，请输入验证器中的动态码完成登录。') }}</p>
+        </div>
+        <el-form-item :label="$t('验证码')">
+          <el-input
+            v-model="mfaCode"
+            size="large"
+            maxlength="6"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            :placeholder="$t('6 位数字')"
+            @keyup.enter="handleSubmit"
+          />
+        </el-form-item>
+        <el-form-item :label="$t('恢复码')">
+          <el-input v-model="mfaRecovery" size="large" :placeholder="$t('使用恢复码登录')" @keyup.enter="handleSubmit" />
+        </el-form-item>
+        <p class="hint">{{ $t('请在 {p0} 分钟内完成验证，票据仅可使用一次。', { p0: Math.ceil((mfaChallenge.expires_in || 300) / 60) }) }}</p>
+        <el-button type="primary" size="large" class="submit-btn" :loading="loading" @click="handleSubmit">
+          {{ loading ? t('submitting') : $t('验证并登录') }}
+        </el-button>
+        <el-button text class="mfa-back" @click="backToPassword">{{ $t('返回上一步') }}</el-button>
       </el-form>
 
       <div class="login-links">
@@ -83,6 +110,9 @@ const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const formRef = ref(null)
+const mfaChallenge = ref(null)
+const mfaCode = ref('')
+const mfaRecovery = ref('')
 
 const form = reactive({ username: '', password: '' })
 
@@ -95,22 +125,57 @@ const rules = computed(() => ({
 // 清除旧语言下已展开的校验提示，避免界面上同时出现两种语言。
 watch(currentLanguage, () => formRef.value?.clearValidate())
 
+function finishLogin() {
+  notify.success(t('loginSuccess'))
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
+  router.replace(redirect)
+}
+
 async function handleSubmit() {
+  if (mfaChallenge.value) { await submitMFA(); return }
   if (!formRef.value) return
   await formRef.value.validate(async (valid) => {
     if (!valid) return
     loading.value = true
     try {
-      await auth.login({ ...form })
-      notify.success(t('loginSuccess'))
-      const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
-      router.replace(redirect)
+      const res = await auth.login({ ...form })
+      if (res && res.mfa_required) {
+        mfaChallenge.value = res
+        mfaCode.value = ''
+        mfaRecovery.value = ''
+        return
+      }
+      finishLogin()
     } catch {
       // request.js 已统一提示
     } finally {
       loading.value = false
     }
   })
+}
+
+async function submitMFA() {
+  if (!mfaChallenge.value) return
+  const code = mfaCode.value.trim()
+  const recovery = mfaRecovery.value.trim()
+  if (!code && !recovery) { notify.warning(t('验证码或恢复码不能为空')); return }
+  loading.value = true
+  try {
+    await auth.loginWithMFA({
+      challenge_token: mfaChallenge.value.challenge_token,
+      code, recovery_code: recovery
+    })
+    mfaChallenge.value = null
+    finishLogin()
+  } catch {
+    // request.js 已统一提示；保留挑战票据与输入便于重试
+  } finally { loading.value = false }
+}
+
+function backToPassword() {
+  mfaChallenge.value = null
+  mfaCode.value = ''
+  mfaRecovery.value = ''
 }
 </script>
 
@@ -174,6 +239,10 @@ async function handleSubmit() {
 .brand-title { font-size: 18px; font-weight: 600; color: var(--fg-primary); margin: 0; overflow-wrap: anywhere; }
 .brand-sub { font-size: 12px; color: var(--fg-muted); margin: 2px 0 0; overflow-wrap: anywhere; }
 .submit-btn { width: 100%; height: 42px; margin-top: 4px; font-size: 15px; }
+.mfa-head { margin-bottom: 18px; }
+.mfa-title { font-size: 16px; font-weight: 600; color: var(--fg-primary); overflow-wrap: anywhere; }
+.mfa-hint { font-size: 12px; color: var(--fg-muted); line-height: 1.6; margin: 6px 0 0; overflow-wrap: anywhere; }
+.mfa-back { width: 100%; margin-top: 10px; }
 .login-links {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   margin-top: 18px; font-size: 13px; flex-wrap: wrap;

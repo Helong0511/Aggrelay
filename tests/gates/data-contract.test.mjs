@@ -23,9 +23,12 @@ const baseline = {
 };
 
 // 与 tests/gates/openapi.test.mjs 保持一致的公开入口白名单。
+// mfa/challenge 在认证之前调用，无法使用租户级幂等键作用域；其去重由签名票据的
+// 5 分钟 TTL 与一次性 jti 消费承担（见 internal/userx/totp.go 与 store.go）。
 const idempotencyExempt = new Set([
   "post /api/v1/auth/login",
   "post /api/v1/auth/register",
+  "post /api/v1/auth/mfa/challenge",
   "post /api/v1/webhooks/{tenant_id}/{provider}"
 ]);
 

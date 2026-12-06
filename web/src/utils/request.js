@@ -35,7 +35,7 @@ import { useAuthStore } from '../stores/auth'
 import logger from './logger'
 import { classifyError, parseSuccess, ErrorKind } from './api-helper'
 import notify from './notify'
-import { currentLanguage, LANGUAGE_HEADER, LANGUAGE_OVERRIDE_HEADER } from '../i18n'
+import { currentLanguage, LANGUAGE_HEADER, LANGUAGE_OVERRIDE_HEADER, t } from '../i18n'
 
 const api = axios.create({
   baseURL: '',
@@ -147,10 +147,13 @@ api.interceptors.response.use(
         if (!classified.silent) notify.fromError(classified)
     }
 
-    // 把分类结果挂到 err 上，消费端可以根据 err.kind 做精细处理
+    // 把分类结果挂到 err 上，消费端可以根据 err.kind 做精细处理。
+    // correlation ID 取自服务端 X-Request-Id / Traceparent，供错误态展示与排障关联。
     err.kind = classified.kind
     err.code = classified.code
     err.classified = classified
+    const headers = err.response?.headers || {}
+    err.requestId = headers['x-request-id'] || headers['traceparent'] || ''
 
     return Promise.reject(err)
   }

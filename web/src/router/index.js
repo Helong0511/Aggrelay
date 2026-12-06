@@ -1,9 +1,27 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { t } from '../i18n'
+import { NAV_ITEMS } from '../config/navigation'
 
-// meta.title 存放稳定的语义键而非硬编码文案；显示时统一经 t() 解析。
-// 这样面包屑、页面标题在语言切换后都能立即跟随，且新增语言无需改路由表。
+// 路由表由导航单一注册表生成：新增页面只需改 config/navigation.js，
+// 菜单、路由守卫、面包屑与命令面板会同步生效，避免权限点两处维护漂移。
+const VIEW_LOADERS = {
+  Dashboard: () => import('../views/Dashboard.vue'),
+  Files: () => import('../views/Files.vue'),
+  Tasks: () => import('../views/Tasks.vue'),
+  Notifications: () => import('../views/Notifications.vue'),
+  Users: () => import('../views/Users.vue'),
+  Roles: () => import('../views/Roles.vue'),
+  Permissions: () => import('../views/Permissions.vue'),
+  Audit: () => import('../views/Audit.vue')
+}
+
+const protectedChildren = NAV_ITEMS.map((item) => ({
+  path: item.path.replace(/^\//, ''),
+  component: VIEW_LOADERS[item.component],
+  meta: { title: item.labelKey, icon: item.icon, permission: item.permission }
+}))
+
 const routes = [
   { path: '/login', component: () => import('../views/Login.vue'), meta: { public: true, title: 'login' } },
   { path: '/register', component: () => import('../views/Register.vue'), meta: { public: true, title: 'register' } },
@@ -11,15 +29,10 @@ const routes = [
     path: '/',
     component: () => import('../layouts/MainLayout.vue'),
     redirect: '/dashboard',
-    children: [
-      { path: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: 'dashboard', icon: 'DataAnalysis' } },
-      { path: 'files', component: () => import('../views/Files.vue'), meta: { title: 'files', icon: 'FolderOpened' } },
-      { path: 'tasks', component: () => import('../views/Tasks.vue'), meta: { title: 'tasks', icon: 'List' } },
-      { path: 'notifications', component: () => import('../views/Notifications.vue'), meta: { title: 'notifications', icon: 'Bell' } },
-      { path: 'users', component: () => import('../views/Users.vue'), meta: { title: 'users', icon: 'User', permission: { object: '/api/v1/users', action: 'POST' } } },
-      { path: 'permissions', component: () => import('../views/Permissions.vue'), meta: { title: 'permissions', icon: 'Key', permission: { object: '/api/v1/authz/permissions', action: 'GET' } } }
-    ]
+    children: protectedChildren
   },
+  // 无权访问不能静默弹回首页：给出 403、所需权限点与来源路径，便于解释与申请。
+  { path: '/403', component: () => import('../views/Forbidden.vue'), meta: { public: true, title: 'forbidden' } },
   // 404 — 已登录用户走独立页面，未登录用户由守卫弹回登录
   { path: '/:pathMatch(.*)*', component: () => import('../views/NotFound.vue'), meta: { public: true, title: 'notFound' } }
 ]
@@ -40,7 +53,7 @@ router.beforeEach((to) => {
   }
   const need = to.meta.permission
   if (need && auth.isAuthenticated && !auth.can(need.object, need.action)) {
-    return { path: '/dashboard' }
+    return { path: '/403', query: { from: to.fullPath, object: need.object, action: need.action } }
   }
 })
 

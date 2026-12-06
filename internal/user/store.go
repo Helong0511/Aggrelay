@@ -125,12 +125,17 @@ type Summary struct {
 	Username  string
 	Status    string
 	CreatedAt time.Time
+	// SubjectType 是用户主体类型（platform / agent / customer / downstream）。
+	// 平台用户与其它类型用户共用这张列表，分类只是展示维度，不改变租户与授权边界。
+	SubjectType string
 }
 
 // 列表状态过滤取值。
 const (
 	ListStatusActive   = "active"
 	ListStatusDisabled = "disabled"
+	// ListStatusLocked 允许管理员按锁定状态筛选，0016 起用户设置界面可直接设置 locked。
+	ListStatusLocked = "locked"
 )
 
 // ListOptions 描述用户列表的过滤与游标条件。
@@ -138,12 +143,12 @@ const (
 type ListOptions struct {
 	Limit    int
 	Username string    // 非空时按用户名子串大小写不敏感过滤
-	Status   string    // active 或 disabled；为空时不过滤
+	Status   string    // active / disabled / locked；为空时不过滤
 	After    time.Time // 非零时只返回排序位置在该时间与标识之后的记录
 	AfterID  string    // 与 After 配对的用户标识，必须是合法 UUID
 }
 
-const listSelectQuery = `SELECT id::text, username, status, created_at
+const listSelectQuery = `SELECT id::text, username, status, created_at, subject_type
 FROM users
 WHERE tenant_id = $1::uuid AND deleted_at IS NULL
 AND ($2 = '' OR status = $2)
@@ -173,8 +178,8 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 		return nil, fmt.Errorf("%w: 用户名过滤必须为不超过 128 字节的合法 UTF-8", ErrInvalidArgument)
 	}
 	status := strings.TrimSpace(opts.Status)
-	if status != "" && status != ListStatusActive && status != ListStatusDisabled {
-		return nil, fmt.Errorf("%w: 状态过滤仅支持 active 或 disabled", ErrInvalidArgument)
+	if status != "" && status != ListStatusActive && status != ListStatusDisabled && status != ListStatusLocked {
+		return nil, fmt.Errorf("%w: 状态过滤仅支持 active、disabled 或 locked", ErrInvalidArgument)
 	}
 	fetch := opts.Limit + 1
 	var (
@@ -199,7 +204,8 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 	var out []Summary
 	for rows.Next() {
 		var item Summary
-		if err := rows.Scan(&item.ID, &item.Username, &item.Status, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Username, &item.Status, &item.CreatedAt,
+			&item.SubjectType); err != nil {
 			return nil, fmt.Errorf("读取用户失败: %w", err)
 		}
 		out = append(out, item)

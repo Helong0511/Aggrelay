@@ -38,6 +38,13 @@
 30. [跨浏览器与移动端兼容规范](standards/跨浏览器与移动端兼容规范.md)
 31. [并发、缓存与分页一致性规范](standards/并发缓存与分页一致性规范.md)
 32. [2026-12-06 并发、缓存、分页与架构层专项评估](reports/verification/20261206-并发缓存分页架构专项评估.md)
+33. [2026-12-06 前端菜单与 RBAC 体验评估（联网检索 + GitHub 参照）](reports/verification/20261206-前端菜单与RBAC体验评估.md)
+34. [前端信息架构与权限管理规范](standards/前端信息架构与权限管理规范.md)
+35. [2026-12-06 前端菜单与 RBAC 体验优化 Phase 1 实施与验证](reports/verification/20261206-前端菜单与RBAC-Phase1实施与验证.md)
+36. [用户 / 角色 / 功能设置与数据库结构规范](standards/用户角色功能设置与数据库规范.md)
+37. [2026-12-06 用户/角色/功能全可配置与数据库优化综合验证](reports/verification/20261206-用户角色功能设置与数据库优化验证.md)
+38. [用户主体类型与扩展能力规范](standards/用户主体类型与扩展能力规范.md)
+39. [2026-12-07 用户扩展能力综合验证](reports/verification/20261207-用户扩展能力综合验证.md)
 
 ## 状态约定
 
@@ -53,4 +60,4 @@
 
 代码、配置、接口、权限、数据结构和运维方式变化时，必须同步更新相关文档与测试。文件使用 UTF-8，内部链接必须指向真实文件，示例不得包含真实秘密。
 
-静态门禁共 G1～G13，统一由 `node --test tests/gates/*.test.mjs` 或 `make gates` 执行；新增门禁必须同步登记到[阶段门禁](standards/阶段门禁.md)与 `.github/workflows/quality.yml`。母版仓库禁止固化真实生产 IP、域名与凭据（G10-11），文档示例统一使用 RFC 5737 / RFC 2606 保留值。
+静态门禁共 G1～G16，统一由 `node --test tests/gates/*.test.mjs` 或 `make gates` 执行；新增门禁必须同步登记到[阶段门禁](standards/阶段门禁.md)与 `.github/workflows/quality.yml`。母版仓库禁止固化真实生产 IP、域名与凭据（G10-11），文档示例统一使用 RFC 5737 / RFC 2606 保留值。
