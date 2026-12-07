@@ -1,7 +1,8 @@
 # Aggrelay 标准平台 · 全量数据库基线（`sql/`）
 
 > 适用版本：PostgreSQL 16，字符集 UTF-8，数据库时区 UTC。
-> 状态：**设计完成 + 静态门禁通过**；真实 PostgreSQL 实跑结果见 `docs/reports/verification/` 下的上线综合验证报告。
+> 状态：**已验证** —— G17 静态门禁 131/131 通过；已在真实 PostgreSQL 16.16 独立临时库执行 `install.sql` + `verify.sql`（含幂等重跑），
+> 并用 `aggrelay-migrate` 实跑确认「0 应用 / 18 跳过」。完整证据见[全量数据库基线综合验证](../docs/reports/verification/20261207-全量数据库基线验证.md)；测试服务器部署与端到端验证见[用户扩展能力综合验证](../docs/reports/verification/20261207-用户扩展能力综合验证.md)。
 > 事实源唯一：本目录全部 DDL/DML 由 `deploy/migrations/0001~0019` 与 `internal/migrate/migrate.go` 推导或逐字提取，由 **G17 门禁**实时比对，禁止形成第二套 schema 事实源。
 > 母版仓库不固化真实 IP、域名、口令与私钥；示例一律使用 RFC 5737 / RFC 2606 保留值。
 
