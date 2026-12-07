@@ -59,6 +59,7 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 - `.gitignore` 已忽略 `node_modules/`、`dist/`、`dist-secure.tar.gz` 与前端回归产物 `web/shots/`。
 - 全站文案以中文源文案为稳定键（`web/src/i18n/text-catalog.js`，503 键），业务视图与工具模块统一经 `t()` / `$t()`；语言契约与后端 `internal/i18n` 对齐，模块顶层文案延迟求值，G8 门禁覆盖全站迁移与运行时查找内核。**浏览器级桌面 / 移动 / RTL 伪语言回归仍未执行**，详见[多区域适配规范](docs/standards/多区域适配规范.md)。
 - 用户主体模型与扩展能力（阶段 9）：平台用户（用户 / 管理员 / 财务 / 营运 / 操作员）与代理 / 客户 / 下游统统归 `users` 表管理，`subject_type` 只作分类，角色只描述权限；用户可配置主体类型、上级归属、外部编号与扩展属性，谷歌验证码支持密钥生成 / 首次验证 / 日常验证 / 开关 / 强制重置 / 登录二步，并可登记其它平台授权登录信息与公开资料。全部设置事务化并同事务写审计，G16 门禁锁定不变性，详见[用户主体类型与扩展能力规范](docs/standards/用户主体类型与扩展能力规范.md)。
+- 全量数据库基线（阶段 10）：`sql/` 目录提供真实标准平台所需的完整建库 SQL —— `CREATE DATABASE` / `CREATE ROLE`、22 张表的全部字段、23 个追加约束、47 个索引、1 个触发器函数与 11 个 `BEFORE UPDATE` 数据库事件、6 个脱敏只读视图、初始化数据、迁移版本 SHA-256 台账，以及 `install.sql` 一键安装与 `verify.sql` 结构验收。全部 DDL 由 `deploy/migrations/0001~0019` 事实源推导或逐字提取，G17 门禁实时比对表/索引/视图/约束/事件集合与 `schema_migrations` 校验和，禁止形成第二套 schema。完整使用方法与 SQL 语句见[全量数据库基线与创建方法](sql/README.md)。
 - 跨浏览器与移动端：全站禁用 `unload` / `beforeunload`，生命周期统一走 `pagehide` / `visibilitychange`；浏览器扩展注入的错误由 `web/src/utils/runtime-guard.js` 隔离出业务错误通道；移动端补齐 `viewport-fit=cover`、`env(safe-area-inset-*)` 与字号稳定；Nginx 与 API 的 `Permissions-Policy` 逐字一致，由 G11 门禁锁定。**真机 / 浏览器级回归仍未执行**，详见[跨浏览器与移动端兼容规范](docs/standards/跨浏览器与移动端兼容规范.md)。
 - 并发、缓存与分页：键集游标（严格 `<` + `(created_at, id)` 唯一排序键 + 微秒精度 + 查询条件指纹）取代 OFFSET，六个列表 API 入口校验游标绑定；连续翻页强制走主库，避免复制延迟漏数；`internal/cache/guard.go` 提供空值缓存 / singleflight / TTL 抖动 / 提交后失效标准件；前端 `web/src/composables/useList.js` 游标优先并带请求竞态防护。G12 / G13 门禁锁定不变量，**真实集群与压测未执行**，详见[并发、缓存与分页一致性规范](docs/standards/并发缓存与分页一致性规范.md)。
 - 菜单与权限：`web/src/config/navigation.js` 是菜单、路由、守卫、面包屑、命令面板的唯一数据源；分组菜单 + `/403` 解释页替代静默跳转；`v-permission` 统一按钮级显隐；`web/src/config/permission-catalog.js` 与后端 `permitted()` 路由由 G14/G15 双向比对。**前端隐藏不是授权**，服务端 `permitted()` 仍是唯一边界。详见[前端信息架构与权限管理规范](docs/standards/前端信息架构与权限管理规范.md)。
@@ -95,7 +96,7 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/check-env.ps1
-node --test tests/gates/*.test.mjs   # G1～G16 全量静态门禁
+node --test tests/gates/*.test.mjs   # G1～G17 全量静态门禁
 go build ./...
 go vet ./...
 go test ./...

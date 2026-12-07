@@ -69,6 +69,8 @@ jobs:
         run: node --test tests/gates/admin-rbac.test.mjs
       - name: G16 用户主体类型与扩展能力门禁
         run: node --test tests/gates/user-extensions.test.mjs
+      - name: G17 全量数据库基线与迁移同源门禁
+        run: node --test tests/gates/sql-baseline.test.mjs
       - name: 明确证据边界
         run: echo "Static gates passed; native Ubuntu service validation and full G3 remain unexecuted."
 

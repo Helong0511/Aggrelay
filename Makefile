@@ -58,6 +58,6 @@ verify-signatures:
 	bash scripts/linux/verify-signatures.sh $(SECURE_OUT) \
 		--identity "$(IDENTITY)" --issuer "$(ISSUER)" --require
 
-# 全部静态门禁（G1～G10）。
+# 全部静态门禁（G1～G17）。
 gates:
 	node --test tests/gates/*.test.mjs

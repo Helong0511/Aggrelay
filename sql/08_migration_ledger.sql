@@ -1,0 +1,39 @@
+-- ============================================================================
+-- Aggrelay 全量基线：迁移版本台账（由迁移文件 SHA-256 自动生成，禁止手工修改）
+-- 目标 PostgreSQL 16 / UTF-8。
+--
+-- 为什么必须回填：aggrelay-migrate 以 schema_migrations.version + checksum 判断迁移是否已应用。
+--   若用本全量基线建库却不回填台账，后续执行 aggrelay-migrate 会重放 0001~0019；
+--   虽然全部语句幂等，但会因「同一版本重复执行」掩盖真实升级路径。
+--   回填的 checksum 必须与 deploy/migrations/*.sql 完全一致，G17 门禁会实时比对。
+--
+-- 注意：schema_migrations 表由 internal/migrate/migrate.go 的 createTableSQL 建立，
+--       本基线在 02_create_tables.sql 中以完全相同的定义创建，避免产生第二套结构。
+-- ============================================================================
+
+BEGIN;
+
+INSERT INTO schema_migrations (version, checksum) VALUES
+    ('0001_users', '4a1282bf5038da549c91966f2c36102bc0e2a4c1ffdd78c3654805718d7a055b'),
+    ('0002_audit_logs', 'b62ea65ae894b140ccab3177236011e4f4c71864e6d7f3eb22f7197caa4e9de9'),
+    ('0003_casbin_rule', '6465153a211d4ecba28557b45619b1194e6ac3239879d763e6137c319a62b4af'),
+    ('0004_idempotency_keys', '4148c874d13b0d0021d2772d4bd67626395558a51dc25be41ac36d30816d28c7'),
+    ('0005_security_events', '9dc0b532eb8935c5bae9ec590a51824cd5c550ff71d774d7368e731587a51914'),
+    ('0006_files', 'fa30a9d9b47ec51e8a0c4408f602ef2a0b7b39e8768e3c58d917ff66be74af0a'),
+    ('0007_files_soft_delete', '9e0450326e464577d6c127a7cfb9faedb23da64ce4a6099f52534eb702f9ae68'),
+    ('0008_files_deleted_at', '8a9e7cb135c593e90669028b31a1d672e526c1a94e6c9f11096b2c5f31410d54'),
+    ('0009_upload_sessions', '3201e211c4d219395f0a2fece7ef44f2dd57f576c3f19a905ab3894982343d8f'),
+    ('0010_tasks', '2c15159141b7acb1ee962dad1d3d9c6b513aa912ccf3f5c7addb1440c3e20e92'),
+    ('0011_event_outbox_webhook_inbox', '5b31d15b896a092a33a36e1bd5d392c77e3f8f30ceec2baab9aab3f3d1fd91fb'),
+    ('0012_notifications', 'a4ef76b01fa70f2830ae6cc32ac5df159c69c7a9945ec6a2867b1c2aca0b36a1'),
+    ('0013_registration', '6d6a252b3129113d9146e3a99b1f53e037ab722249cd3d7cd8e44e5832ef28ff'),
+    ('0014_role_policies', 'f24311540992147f3751e86a281fa6acc7d321b27e88775d0ff82b92016c50f1'),
+    ('0016_admin_configurable', '462919fdd206ff8c4e05b1b8a1267a6cb99eb98fd326fd131a400aad3ba005e2'),
+    ('0017_admin_policy_baseline', '855bf6e843be1b09a9eaf139e6441ade2e2ee45f04008d0c976a88c902e62710'),
+    ('0018_user_extensions', '9d026952fa83de2eca26d6dba6816130f1a880adcd71a8ef0a4e601860accaf6'),
+    ('0019_user_extension_policy_baseline', '101c787895f008f190d533a06571666d77bc85f8c9923df3ec0f86df57a5254f')
+ON CONFLICT (version) DO UPDATE
+SET checksum = EXCLUDED.checksum
+WHERE schema_migrations.checksum <> EXCLUDED.checksum;
+
+COMMIT;

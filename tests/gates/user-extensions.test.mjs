@@ -360,9 +360,14 @@ test("G16-10 G16 已接入 CI、Makefile、阶段门禁、文档索引与 README
   assert.match(workflow, /user-extensions\.test\.mjs/, "CI 未运行 G16");
   assert.match(makefile, /tests\/gates\/\*\.test\.mjs/, "Makefile 通配未覆盖 G16");
   assert.match(gatesDoc, /## G16/, "阶段门禁规范未登记 G16");
-  assert.match(docIndex, /G1～G16/, "文档索引未更新门禁编号范围");
+  // 编号上限从阶段门禁规范动态推导：后续新增 G17+ 不应要求回改历史门禁。
+  const highestGate = Math.max(
+    ...[...gatesDoc.matchAll(/^## (G\d+)\b/gm)].map((m) => Number(m[1].slice(1)))
+  );
+  assert.ok(highestGate >= 16, "阶段门禁规范未登记 G16 章节");
+  assert.match(docIndex, new RegExp(`G1～G${highestGate}\\b`), "文档索引未更新门禁编号范围");
   assert.match(docIndex, /用户主体类型与扩展能力规范/, "文档索引未登记新规范");
-  assert.match(readme, /G1～G16/, "README 未同步门禁编号");
+  assert.match(readme, new RegExp(`G1～G${highestGate}\\b`), "README 未同步门禁编号");
   assert.match(spec, /G16/, "新规范未声明验证门禁");
   assert.match(spec, /不打开浏览器/, "新规范缺少证据边界声明");
   assert.match(spec, /二维码|QR/, "新规范须说明二维码呈现边界");
