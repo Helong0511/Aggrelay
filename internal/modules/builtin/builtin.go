@@ -15,17 +15,20 @@ import (
 
 // 模块编码常量，供 API、审计与后续授权复用。
 const (
-	CodeUserCore     = "user.core"
-	CodeTenantCore   = "tenant.core"
-	CodeAuthzCore    = "authz.core"
-	CodeAuditCore    = "audit.core"
-	CodeRegistration = "registration.core"
-	CodeFileCenter   = "file.center"
-	CodeFileChunked  = "file.chunked"
-	CodeTaskCenter   = "task.center"
-	CodeEventCenter  = "event.center"
+	CodeUserCore      = "user.core"
+	CodeTenantCore    = "tenant.core"
+	CodeAuthzCore     = "authz.core"
+	CodeAuditCore     = "audit.core"
+	CodeSystemConfig  = "system.config"
+	CodeScheduler     = "system.scheduler"
+	CodeOpenAPI       = "system.openapi"
+	CodeRegistration  = "registration.core"
+	CodeFileCenter    = "file.center"
+	CodeFileChunked   = "file.chunked"
+	CodeTaskCenter    = "task.center"
+	CodeEventCenter   = "event.center"
 	CodeWebhookCenter = "webhook.center"
-	CodeNotifyCenter = "notify.center"
+	CodeNotifyCenter  = "notify.center"
 )
 
 // Catalog 返回母版内置模块的完整元数据（含未启用项）。
@@ -35,6 +38,9 @@ func Catalog() []module.Meta {
 		{Code: CodeTenantCore, Name: "租户中心", Version: "1.0.0", Description: "多租户隔离基础"},
 		{Code: CodeAuthzCore, Name: "授权中心", Version: "1.0.0", Dependencies: []string{CodeUserCore, CodeTenantCore}, Description: "RBAC / Casbin 操作权限"},
 		{Code: CodeAuditCore, Name: "审计中心", Version: "1.0.0", Dependencies: []string{CodeUserCore}, Description: "审计日志与安全事件"},
+		{Code: CodeSystemConfig, Name: "系统设置", Version: "1.0.0", Dependencies: []string{CodeUserCore}, Description: "租户普通系统配置"},
+		{Code: CodeScheduler, Name: "定时任务", Version: "1.0.0", Dependencies: []string{CodeUserCore}, Description: "统一 Cron 调度"},
+		{Code: CodeOpenAPI, Name: "开放 API", Version: "1.0.0", Dependencies: []string{CodeUserCore}, Description: "临时/可配置 API 接入"},
 		{Code: CodeRegistration, Name: "注册审批", Version: "1.0.0", FeatureKey: "registration", Dependencies: []string{CodeUserCore}, Description: "开放注册与审批"},
 		{Code: CodeFileCenter, Name: "文件中心", Version: "1.0.0", FeatureKey: "files", Dependencies: []string{CodeUserCore}, Description: "文件上传下载与元数据"},
 		{Code: CodeFileChunked, Name: "分片上传", Version: "1.0.0", FeatureKey: "chunkedUpload", Dependencies: []string{CodeFileCenter}, Description: "大文件分片与断点续传"},
@@ -45,10 +51,21 @@ func Catalog() []module.Meta {
 	}
 }
 
-// NewRegistry 注册全部内置模块。
+// NewRegistry 注册全部内置模块；对系统设置/调度/开放 API 使用可贡献实现。
 func NewRegistry() (*module.Registry, error) {
 	reg := module.NewRegistry()
+	special := map[string]module.Module{
+		CodeSystemConfig: systemConfigModule(),
+		CodeScheduler:    systemSchedulerModule(),
+		CodeOpenAPI:      systemOpenAPIModule(),
+	}
 	for _, meta := range Catalog() {
+		if m, ok := special[meta.Code]; ok {
+			if err := reg.Register(m); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := reg.Register(module.Static{M: meta}); err != nil {
 			return nil, err
 		}
@@ -58,7 +75,7 @@ func NewRegistry() (*module.Registry, error) {
 
 // EnabledCodes 按功能开关推导运行时启用模块（核心模块始终启用）。
 func EnabledCodes(features profile.Features) []string {
-	enabled := []string{CodeUserCore, CodeTenantCore, CodeAuthzCore, CodeAuditCore}
+	enabled := []string{CodeUserCore, CodeTenantCore, CodeAuthzCore, CodeAuditCore, CodeSystemConfig, CodeScheduler, CodeOpenAPI}
 	add := func(on bool, code string) {
 		if on {
 			enabled = append(enabled, code)
@@ -94,6 +111,13 @@ type Status struct {
 	RuntimeEnabled bool `json:"runtime_enabled"`
 }
 
+// Contributions 汇总当前启用模块的权限/菜单/任务贡献（只读）。
+type Contributions struct {
+	Permissions []module.PermissionSpec `json:"permissions"`
+	Menus       []module.MenuSpec       `json:"menus"`
+	Tasks       []module.TaskSpec       `json:"tasks"`
+}
+
 // StatusList 返回全部内置模块及其启用状态。
 func StatusList(features profile.Features) ([]Status, error) {
 	reg, enabled, err := Build(features)
@@ -111,4 +135,17 @@ func StatusList(features profile.Features) ([]Status, error) {
 		out = append(out, Status{Meta: meta, Compiled: true, RuntimeEnabled: on})
 	}
 	return out, nil
+}
+
+// CollectContributions 返回启用集上的模块贡献汇总。
+func CollectContributions(features profile.Features) (*Contributions, error) {
+	reg, enabled, err := Build(features)
+	if err != nil {
+		return nil, err
+	}
+	return &Contributions{
+		Permissions: reg.CollectPermissions(enabled),
+		Menus:       reg.CollectMenus(enabled),
+		Tasks:       reg.CollectTasks(enabled),
+	}, nil
 }

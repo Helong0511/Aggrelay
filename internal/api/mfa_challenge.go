@@ -18,6 +18,7 @@ import (
 
 	"aggrelay/internal/audit"
 	"aggrelay/internal/httpx"
+	"aggrelay/internal/ratelimit"
 	"aggrelay/internal/user"
 	"aggrelay/internal/userx"
 )
@@ -34,13 +35,21 @@ type ChallengeUserFinder interface {
 
 // MFAChallengeHandler 用挑战票据换取访问令牌。
 type MFAChallengeHandler struct {
-	store   ChallengeVerifier
-	users   ChallengeUserFinder
-	tickets *userx.TicketManager
-	issuer  TokenIssuer
-	ttl     time.Duration
-	audit   audit.Recorder
-	now     func() time.Time
+	store           ChallengeVerifier
+	users           ChallengeUserFinder
+	tickets         *userx.TicketManager
+	issuer          TokenIssuer
+	ttl             time.Duration
+	audit           audit.Recorder
+	security        audit.SecurityRecorder
+	identityLimiter ratelimit.Allowance
+	now             func() time.Time
+}
+
+// WithIdentityLimiter 注入与登录共用的身份限流，防止绕过密码步后狂打验证码。
+func (h *MFAChallengeHandler) WithIdentityLimiter(limiter ratelimit.Allowance, security audit.SecurityRecorder) *MFAChallengeHandler {
+	h.identityLimiter, h.security = limiter, security
+	return h
 }
 
 // WithUsers 注入用户事实源；生产装配必须提供，兼容旧测试时允许为空。
@@ -84,6 +93,14 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		h.record(r, "", "", audit.ResultFailure, "invalid_challenge_ticket")
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "挑战票据无效或已过期")
+		return
+	}
+	// 与登录同桶：优先用户名，缺省时回退 userID，避免 MFA 步绕过身份限流。
+	identityName := strings.TrimSpace(ticket.Username)
+	if identityName == "" {
+		identityName = ticket.UserID
+	}
+	if rejectIfIdentityLimited(w, r, h.identityLimiter, h.security, ticket.TenantID, identityName) {
 		return
 	}
 	if err := h.store.VerifyLoginMFA(r.Context(), ticket.TenantID, ticket.UserID,

@@ -235,6 +235,34 @@ CREATE INDEX IF NOT EXISTS platform_modules_feature_key_idx
 CREATE INDEX IF NOT EXISTS platform_release_items_module_idx
     ON platform_release_items (module_code, release_code);
 
+-- 来源：0026_v2_core_settings_scheduler_api.sql
+CREATE INDEX IF NOT EXISTS system_settings_tenant_idx
+    ON system_settings (tenant_id, setting_key);
+CREATE INDEX IF NOT EXISTS scheduler_jobs_enabled_idx
+    ON scheduler_jobs (enabled, job_key);
+CREATE INDEX IF NOT EXISTS scheduler_job_runs_job_started_idx
+    ON scheduler_job_runs (job_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS api_endpoints_tenant_enabled_idx
+    ON api_endpoints (tenant_id, enabled, endpoint_key);
+CREATE INDEX IF NOT EXISTS api_endpoint_keys_owner_idx
+    ON api_endpoint_keys (tenant_id, owner_user_id)
+    WHERE owner_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS api_endpoint_request_logs_endpoint_time_idx
+    ON api_endpoint_request_logs (endpoint_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS permission_catalog_code_uniq
+    ON permission_catalog (code) WHERE code <> '';
+
+-- 来源：0027_user_lifecycle.sql
+CREATE INDEX IF NOT EXISTS user_status_logs_tenant_user_time_idx
+    ON user_status_logs (tenant_id, user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS user_status_logs_tenant_time_idx
+    ON user_status_logs (tenant_id, created_at DESC);
+
+-- 来源：0028_userlife_unfreeze_job.sql
+CREATE INDEX IF NOT EXISTS users_frozen_until_idx
+    ON users (status_until ASC, id ASC)
+    WHERE status = 'frozen' AND status_until IS NOT NULL AND deleted_at IS NULL;
+
 -- ----------------------------------------------------------------------------
 -- 索引中文注释：说明用途，便于 DBA 评估与审计
 -- ----------------------------------------------------------------------------
@@ -288,5 +316,8 @@ COMMENT ON INDEX user_external_tenant_user_idx IS '用户的第三方绑定列�
 COMMENT ON INDEX user_external_tenant_provider_time_idx IS '按平台列绑定';
 COMMENT ON INDEX platform_modules_feature_key_idx IS '按 Features 键反查模块';
 COMMENT ON INDEX platform_release_items_module_idx IS '按模块反查发布钉选';
+COMMENT ON INDEX user_status_logs_tenant_user_time_idx IS '按用户查生命周期状态流水';
+COMMENT ON INDEX user_status_logs_tenant_time_idx IS '租户内生命周期流水时间线';
+COMMENT ON INDEX users_frozen_until_idx IS '冻结到期自动解冻扫描';
 
 COMMIT;

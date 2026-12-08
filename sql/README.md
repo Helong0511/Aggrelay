@@ -246,7 +246,7 @@ CREATE TABLE IF NOT EXISTS users (
     parent_user_id UUID,
     external_ref TEXT NOT NULL DEFAULT '',
     profile JSONB NOT NULL DEFAULT '{}'::jsonb,
-    CONSTRAINT users_status_check CHECK (status IN ('active', 'disabled', 'locked'))
+    CONSTRAINT users_status_check CHECK (status IN ('active', 'pending', 'frozen', 'disabled', 'closing', 'closed', 'locked'))
 );
 ```
 
@@ -286,7 +286,7 @@ CREATE INDEX IF NOT EXISTS users_profile_gin_idx
 
 | 类别 | 代表语句 |
 | --- | --- |
-| 枚举 CHECK | `CHECK (status IN ('active','disabled','locked'))`、`CHECK (subject_type IN ('platform','agent','customer','downstream'))` |
+| 枚举 CHECK | `CHECK (status IN ('active','pending','frozen','disabled','closing','closed','locked'))`、`CHECK (subject_type IN ('platform','agent','customer','downstream'))` |
 | 长度/格式 CHECK | `CHECK (char_length(sha256) = 64)`、`CHECK (username ~ '^[a-z0-9._-]{3,128}$')` |
 | JSONB CHECK | `CHECK (jsonb_typeof(profile) = 'object' AND octet_length(profile::text) <= 65536)` |
 | 审计快照 CHECK | `CHECK (octet_length(before_data::text) <= 65536)` |

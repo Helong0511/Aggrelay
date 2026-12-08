@@ -4,8 +4,8 @@
 --
 -- 【用法】psql -h <host> -U <db_user> -d <db_name> -f sql/verify.sql
 --  配合 \set ON_ERROR_STOP on，任一断言失败即以非零退出码结束，可直接用于 CI / 上线门禁。
--- 【事实源】下列对象清单由 deploy/migrations/0001~0024 自动提取生成：
---   28 张表 / 50 个索引 / 6 个视图 / 12 个触发器 / 追加具名约束随迁移同步。
+-- 【事实源】下列对象清单由 deploy/migrations/0001~0026 自动提取生成：
+--   35 张表 / 59 个索引 / 6 个视图 / 12 个触发器 / 追加具名约束随迁移同步。
 -- 【角色】每租户 7 个内置角色：超级管理员(admin)、管理员、财务、营运、操作员、代理、客户。
 -- 【边界】本文件校验「结构 + 初始化数据 + 脱敏」，不校验业务功能；
 --  功能验证由 go test ./...、真实登录 API 综合测试与浏览器回归提供证据。
@@ -20,26 +20,32 @@
 DO $$
 DECLARE
     v_tables TEXT[] := ARRAY[
+    'api_endpoint_keys', 'api_endpoint_request_logs', 'api_endpoints',
     'audit_logs', 'casbin_policy_version', 'casbin_rule', 'external_identity_providers', 'files',
     'idempotency_keys', 'notifications', 'permission_catalog', 'platform_module_dependencies',
     'platform_modules', 'platform_release_items', 'platform_releases', 'registration_requests',
-    'roles', 'schema_migrations', 'security_events', 'sys_event_inbox',
-    'sys_event_outbox', 'sys_webhook_inbox', 'task_receipts', 'tasks',
-    'tenants', 'upload_parts', 'upload_sessions', 'user_external_identities',
-    'user_mfa', 'user_mfa_challenge_jtis', 'users'
+    'roles', 'scheduler_job_runs', 'scheduler_jobs', 'schema_migrations', 'security_events',
+    'sys_event_inbox', 'sys_event_outbox', 'sys_webhook_inbox', 'system_settings',
+    'task_receipts', 'tasks', 'tenants', 'upload_parts', 'upload_sessions',
+    'user_external_identities', 'user_mfa', 'user_mfa_challenge_jtis', 'user_status_logs', 'users'
     ];
     v_indexes TEXT[] := ARRAY[
+    'api_endpoint_keys_owner_idx',
+    'api_endpoint_request_logs_endpoint_time_idx', 'api_endpoints_tenant_enabled_idx',
     'audit_logs_tenant_action_time_idx', 'audit_logs_tenant_actor_time_idx', 'audit_logs_tenant_target_time_idx', 'audit_logs_tenant_time_idx',
     'casbin_rule_g_tenant_user_idx', 'casbin_rule_p_tenant_subject_idx', 'casbin_rule_unique_idx', 'files_deleted_at_idx',
     'files_tenant_created_idx', 'idempotency_keys_expires_idx', 'idempotency_keys_unique_idx', 'notifications_created_idx',
-    'notifications_tenant_user_created_idx', 'notifications_tenant_user_status_created_idx', 'permission_catalog_module_order_idx', 'registration_pending_uniq',
+    'notifications_tenant_user_created_idx', 'notifications_tenant_user_status_created_idx', 'permission_catalog_code_uniq', 'permission_catalog_module_order_idx', 'registration_pending_uniq',
     'registration_tenant_status_time_idx', 'roles_tenant_default_uniq', 'roles_tenant_name_uniq', 'roles_tenant_order_idx',
+    'scheduler_job_runs_job_started_idx', 'scheduler_jobs_enabled_idx',
     'security_events_created_idx', 'security_events_type_time_idx', 'sys_event_inbox_tenant_received_idx', 'sys_event_outbox_claim_idx',
     'sys_event_outbox_status_created_idx', 'sys_event_outbox_tenant_created_idx', 'sys_event_outbox_tenant_status_created_idx', 'sys_webhook_inbox_tenant_received_idx',
+    'system_settings_tenant_idx',
     'task_receipts_tenant_task_created_idx', 'tasks_tenant_created_idx', 'tasks_tenant_status_created_idx', 'tenants_slug_uniq',
     'platform_modules_feature_key_idx', 'platform_release_items_module_idx',
     'upload_sessions_expires_idx', 'upload_sessions_owner_idx', 'user_external_tenant_provider_time_idx', 'user_external_tenant_provider_uid_uniq',
-    'user_external_tenant_user_idx', 'user_mfa_challenge_jtis_tenant_used_idx', 'user_mfa_tenant_enabled_idx', 'user_mfa_tenant_user_uniq', 'users_profile_gin_idx',
+    'user_external_tenant_user_idx', 'user_mfa_challenge_jtis_tenant_used_idx', 'user_mfa_tenant_enabled_idx', 'user_mfa_tenant_user_uniq',
+    'user_status_logs_tenant_time_idx', 'user_status_logs_tenant_user_time_idx', 'users_frozen_until_idx', 'users_profile_gin_idx',
     'users_tenant_email_idx', 'users_tenant_external_ref_idx', 'users_tenant_parent_idx', 'users_tenant_status_created_idx',
     'users_tenant_status_idx', 'users_tenant_subject_created_idx', 'users_tenant_username_uniq'
     ];
@@ -59,6 +65,7 @@ DECLARE
     'user_external_provider_fk', 'user_external_user_fk', 'user_mfa_challenge_jtis_user_fk', 'user_mfa_user_fk', 'users_display_name_check',
     'users_email_check', 'users_external_ref_check', 'users_failed_login_check', 'users_locale_check',
     'users_notes_check', 'users_parent_user_fk', 'users_phone_check', 'users_profile_check',
+    'users_status_check', 'users_status_reason_check', 'users_status_remark_check',
     'users_subject_type_check', 'users_timezone_check', 'users_username_check'
     ];
     v_missing TEXT[];
@@ -119,8 +126,8 @@ BEGIN
        < 7 * v_tenants THEN
         RAISE EXCEPTION '七角色未齐备（超级管理员/管理员/财务/营运/操作员/代理/客户）';
     END IF;
-    IF v_catalog <> 44 THEN
-        RAISE EXCEPTION '功能点清单应为 44 条，实际 % 条', v_catalog;
+    IF v_catalog <> 62 THEN
+        RAISE EXCEPTION '功能点清单应为 62 条，实际 % 条', v_catalog;
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM permission_catalog WHERE object = '/api/v1/user-security' AND action = 'GET'
@@ -130,8 +137,8 @@ BEGIN
     IF v_providers <> 6 THEN
         RAISE EXCEPTION '第三方平台目录应为 6 条，实际 % 条', v_providers;
     END IF;
-    IF v_ledger <> 24 THEN
-        RAISE EXCEPTION '迁移版本台账应为 24 条，实际 % 条', v_ledger;
+    IF v_ledger <> 26 THEN
+        RAISE EXCEPTION '迁移版本台账应为 26 条，实际 % 条', v_ledger;
     END IF;
     IF v_users <> 0 THEN
         RAISE EXCEPTION '基线不得内置任何用户账号，实际 % 个；请用 aggrelay-bootstrap 创建', v_users;

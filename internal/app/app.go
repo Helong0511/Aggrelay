@@ -23,6 +23,7 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 
 	"aggrelay/internal/api"
+	"aggrelay/internal/apiregistry"
 	"aggrelay/internal/audit"
 	"aggrelay/internal/auth"
 	"aggrelay/internal/authz"
@@ -35,16 +36,22 @@ import (
 	"aggrelay/internal/fileretention"
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/idempotency"
+	"aggrelay/internal/coreversion"
 	"aggrelay/internal/modules/builtin"
 	"aggrelay/internal/notify"
+	"aggrelay/internal/platform/module"
+	"aggrelay/internal/platform/versioncheck"
 	"aggrelay/internal/ratelimit"
 	"aggrelay/internal/rbac"
 	"aggrelay/internal/registration"
+	"aggrelay/internal/scheduler"
 	"aggrelay/internal/storage"
+	"aggrelay/internal/sysconfig"
 	"aggrelay/internal/task"
 	"aggrelay/internal/tenant"
 	"aggrelay/internal/upload"
 	"aggrelay/internal/user"
+	"aggrelay/internal/userlife"
 	"aggrelay/internal/userx"
 	"aggrelay/internal/webhook"
 )
@@ -73,6 +80,9 @@ type App struct {
 	cache       closer
 	database    closer
 	stopCleanup context.CancelFunc
+	modules     *module.Registry
+	enabledMods []string
+	moduleGate  *module.Gate
 	// background 跟踪全部后台协程。关闭时先取消 cleanupCtx 再 Wait；
 	// 等待超过 ShutdownTimeout 会记录错误并继续释放缓存与数据库连接池，避免永远阻塞。
 	background sync.WaitGroup
@@ -111,9 +121,9 @@ func New(cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	logx.Infof("已注册模块 %d 个，运行时启用 %d 个: %v",
-		len(moduleRegistry.List()), len(enabledModules), enabledModules)
-	_ = moduleRegistry // 后续 Sprint 将用于装配与授权链
+	logx.Infof("已注册模块 %d 个，运行时启用 %d 个: %v（核心 %s %s）",
+		len(moduleRegistry.List()), len(enabledModules), enabledModules,
+		coreversion.Product, coreversion.Core)
 
 	// 统一回滚：任何初始化失败按逆序释放已获得的资源，避免每处重复写关闭语句。
 	var closers []func() error
@@ -159,6 +169,18 @@ func New(cfg *config.Config) (*App, error) {
 		listDB = sqlDB
 	}
 	closers = append(closers, dbClose)
+
+	// V2.0：启动核对核心依赖迁移，避免半升级进程对外服务。
+	versionReport, err := versioncheck.Check(context.Background(), sqlDB, nil)
+	if err != nil {
+		return nil, err
+	}
+	logx.Infof("版本核对通过：%s %s，已应用迁移 %d 条",
+		versionReport.Product, versionReport.CoreVersion, versionReport.AppliedCount)
+
+	if err := moduleRegistry.RunInitialize(context.Background(), enabledModules); err != nil {
+		return nil, fmt.Errorf("模块初始化失败: %w", err)
+	}
 
 	var redisClient *cache.Client
 	var cacheClose func() error
@@ -207,16 +229,12 @@ func New(cfg *config.Config) (*App, error) {
 	// 阶段 8：用户 / 角色 / 功能设置统一走主库；写操作在事务内改 casbin_rule 并写审计，
 	// 提交后由 enforcer.Reload() 让当前实例的内存模型与数据库事实源对齐。
 	adminStore := rbac.NewStore(sqlDB)
+	enforcer.WithCodeResolver(adminStore)
 	authzHandler.WithRoleCatalog(adminStore)
 	adminHandler, err := api.NewAdminHandler(adminStore, enforcer)
 	if err != nil {
 		return nil, err
 	}
-	createUserHandler, err := api.NewCreateUserHandler(adminStore, recorder)
-	if err != nil {
-		return nil, err
-	}
-	createUserHandler.WithPolicyReloader(enforcer)
 	// 阶段 9：用户扩展（主体类型 / TOTP / 其它平台身份）与登录二步。
 	// 主密钥只从环境变量解析，TOTP 共享密钥以 AES-256-GCM 密文入库，挑战票据用独立派生密钥签名。
 	mfaCipher, err := userx.NewSecretCipher(cfg.Auth.JWTSecret())
@@ -228,6 +246,30 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	extensionStore := userx.NewStore(sqlDB, mfaCipher)
+	openAPIStore := apiregistry.NewStore(sqlDB)
+	lifecycleStore := userlife.NewPostgresStore(sqlDB,
+		userlife.WithAnonymizeOnClose(cfg.Auth.AnonymizeOnClose),
+		userlife.WithAfterTransition(func(ctx context.Context, tenantID, userID, operation string, _ *userlife.Account) error {
+			// 状态变更后清 MFA 挑战态，避免旧挑战票换取新令牌；WebSocket 等长连接可再挂钩子。
+			if err := extensionStore.InvalidateLoginChallenges(ctx, tenantID, userID); err != nil {
+				return err
+			}
+			if !userlife.IsRestrictiveOperation(operation) {
+				return nil
+			}
+			_, err := openAPIStore.RevokeKeysForUser(ctx, tenantID, userID)
+			return err
+		}),
+	)
+	lifecycleHandler, err := api.NewLifecycleHandler(lifecycleStore, enforcer)
+	if err != nil {
+		return nil, err
+	}
+	createUserHandler, err := api.NewCreateUserHandler(adminStore, recorder)
+	if err != nil {
+		return nil, err
+	}
+	createUserHandler.WithPolicyReloader(enforcer)
 	extensionHandler, err := api.NewExtensionHandler(extensionStore, cfg.Auth.JWTIssuer)
 	if err != nil {
 		return nil, err
@@ -245,11 +287,24 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
+	// V2.0：系统设置（定时任务 / 开放 API 在依赖 Store 就绪后注册）。
+	settingsHandler, err := api.NewSystemSettingsHandler(sysconfig.NewStore(sqlDB))
+	if err != nil {
+		return nil, err
+	}
+
 	// 限流器按适配器选择。登录/MFA 使用 Redis 时采用失败关闭，避免多实例 fallback 放大额度。
+	// IP 限流挡单源爆破；身份限流挡跨 IP 同用户名撞码。
 	var loginLimiter ratelimit.Allowance
+	var loginIdentityLimiter ratelimit.Allowance
 	if adapters.Limiter == "local" || redisClient == nil {
 		loginLimiter, err = ratelimit.New(cfg.RateLimit.LoginPerSecond,
 			cfg.RateLimit.LoginBurst, cfg.RateLimit.MaxKeys)
+		if err != nil {
+			return nil, err
+		}
+		loginIdentityLimiter, err = ratelimit.New(cfg.RateLimit.LoginIdentityPerSecond,
+			cfg.RateLimit.LoginIdentityBurst, cfg.RateLimit.MaxKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -260,10 +315,76 @@ func New(cfg *config.Config) (*App, error) {
 			return nil, err
 		}
 		loginLimiter = redisLimiter.WithFailureMode(ratelimit.FailureClosed)
+		identityRedis, err := ratelimit.NewRedis(redisClient, cfg.RateLimit.LoginIdentityPerSecond,
+			cfg.RateLimit.LoginIdentityBurst, cfg.RateLimit.MaxKeys, ratelimit.LoginIdentityKeyPrefix)
+		if err != nil {
+			return nil, err
+		}
+		loginIdentityLimiter = identityRedis.WithFailureMode(ratelimit.FailureClosed)
 	}
+	loginHandler.WithIdentityLimiter(loginIdentityLimiter, securityRecorder)
+	challengeHandler.WithIdentityLimiter(loginIdentityLimiter, securityRecorder)
 
 	idempotencyStore := idempotency.NewPostgresStore(sqlDB)
 	idempotencyMiddleware, err := idempotency.New(idempotencyStore, recorder)
+	if err != nil {
+		return nil, err
+	}
+
+	// 定时任务白名单：手动触发与后台 Worker 共用同一清理实现，禁止 Shell/动态代码。
+	schedulerRegistry := scheduler.NewRegistry()
+	if err := schedulerRegistry.Register("system.idempotency.cleanup", func(ctx context.Context, _ scheduler.Job) error {
+		removed, err := idempotencyStore.DeleteExpired(ctx, time.Now(), idempotency.DefaultCleanupBatch)
+		if err != nil {
+			return err
+		}
+		if removed > 0 {
+			logx.Infof("定时任务清理过期幂等记录 %d 条", removed)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := schedulerRegistry.Register("system.security.cleanup", func(ctx context.Context, _ scheduler.Job) error {
+		removed, err := securityRecorder.DeleteBefore(ctx, time.Now().Add(-audit.DefaultSecurityRetention), 500)
+		if err != nil {
+			return err
+		}
+		if removed > 0 {
+			logx.Infof("定时任务清理过期安全事件 %d 条", removed)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := schedulerRegistry.Register("system.userlife.unfreeze_expired", func(ctx context.Context, _ scheduler.Job) error {
+		released, err := lifecycleStore.ReleaseExpiredFreezes(ctx, time.Now(), userlife.DefaultExpireBatch)
+		if err != nil {
+			return err
+		}
+		if released > 0 {
+			logx.Infof("定时任务自动解冻到期冻结账户 %d 个", released)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	schedulerStore := scheduler.NewStore(sqlDB)
+	schedulerHandler, err := api.NewSchedulerHandler(schedulerStore, schedulerRegistry)
+	if err != nil {
+		return nil, err
+	}
+	openHandlers := apiregistry.NewHandlerRegistry()
+	if err := openHandlers.Register("system.echo", api.EchoOpenHandler); err != nil {
+		return nil, err
+	}
+	if err := openHandlers.Register("system.ping", api.PingOpenHandler); err != nil {
+		return nil, err
+	}
+	if err := openHandlers.Register("system.version", api.VersionOpenHandler); err != nil {
+		return nil, err
+	}
+	openAPIHandler, err := api.NewOpenAPIHandler(openAPIStore, openHandlers)
 	if err != nil {
 		return nil, err
 	}
@@ -370,6 +491,9 @@ func New(cfg *config.Config) (*App, error) {
 	idempotent := func(fn http.HandlerFunc) http.HandlerFunc {
 		return idempotencyMiddleware.Wrap(fn)
 	}
+	// 扩展模块路由门控：Features 控制是否注册；Gate 支持热更新启用集后拒绝已登记路径。
+	moduleGate := module.NewGate(enabledModules, builtin.RouteBindings())
+	platformModulesHandler := api.NewPlatformModulesHandler(features).WithGate(moduleGate)
 
 	// 核心路由始终注册：健康、指标、认证、用户、RBAC。
 	routes := []rest.Route{
@@ -422,9 +546,64 @@ func New(cfg *config.Config) (*App, error) {
 			Handler: permitted("/api/v1/authz/roles", http.MethodPut, idempotent(adminHandler.SetUserRoles))},
 		{Method: http.MethodGet, Path: "/api/v1/audit-logs",
 			Handler: permitted("/api/v1/audit-logs", http.MethodGet, adminHandler.ListAudit)},
+		// ---- 用户生命周期：状态查询、流水与受控迁移 ----
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/lifecycle",
+			Handler: permitted("/api/v1/user-lifecycle", http.MethodGet, lifecycleHandler.GetLifecycle)},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/lifecycle/logs",
+			Handler: permitted("/api/v1/user-lifecycle", http.MethodGet, lifecycleHandler.ListLifecycleLogs)},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/freeze",
+			Handler: permitted("/api/v1/user-lifecycle/freeze", http.MethodPost, idempotent(lifecycleHandler.Freeze))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/unfreeze",
+			Handler: permitted("/api/v1/user-lifecycle/unfreeze", http.MethodPost, idempotent(lifecycleHandler.Unfreeze))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/disable",
+			Handler: permitted("/api/v1/user-lifecycle/disable", http.MethodPost, idempotent(lifecycleHandler.Disable))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/restore",
+			Handler: permitted("/api/v1/user-lifecycle/restore", http.MethodPost, idempotent(lifecycleHandler.Restore))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/lock",
+			Handler: permitted("/api/v1/user-lifecycle/lock", http.MethodPost, idempotent(lifecycleHandler.Lock))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/close/request",
+			Handler: permitted("/api/v1/user-lifecycle/close", http.MethodPost, idempotent(lifecycleHandler.CloseRequest))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/close/cancel",
+			Handler: permitted("/api/v1/user-lifecycle/close", http.MethodPost, idempotent(lifecycleHandler.CloseCancel))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/close/confirm",
+			Handler: permitted("/api/v1/user-lifecycle/close-confirm", http.MethodPost, idempotent(lifecycleHandler.CloseConfirm))},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/restore-closed",
+			Handler: permitted("/api/v1/user-lifecycle/restore-closed", http.MethodPost, idempotent(lifecycleHandler.RestoreClosed))},
 		// ---- 平台化：模块目录（只读；授权/版本管理后续 Sprint）----
 		{Method: http.MethodGet, Path: "/api/v1/platform/modules",
-			Handler: permitted("/api/v1/platform/modules", http.MethodGet, api.NewPlatformModulesHandler(features).List)},
+			Handler: permitted("/api/v1/platform/modules", http.MethodGet, platformModulesHandler.List)},
+		// ---- V2.0：系统设置 / 定时任务 / 开放 API ----
+		{Method: http.MethodGet, Path: "/api/v1/system/settings",
+			Handler: permitted("/api/v1/system/settings", http.MethodGet, settingsHandler.List)},
+		{Method: http.MethodPut, Path: "/api/v1/system/settings",
+			Handler: permitted("/api/v1/system/settings", http.MethodPut, idempotent(settingsHandler.Upsert))},
+		{Method: http.MethodGet, Path: "/api/v1/scheduler/jobs",
+			Handler: permitted("/api/v1/scheduler/jobs", http.MethodGet, schedulerHandler.List)},
+		{Method: http.MethodPut, Path: "/api/v1/scheduler/jobs/:job_key",
+			Handler: permitted("/api/v1/scheduler/jobs", http.MethodPut, idempotent(schedulerHandler.Update))},
+		{Method: http.MethodGet, Path: "/api/v1/scheduler/jobs/:job_key/runs",
+			Handler: permitted("/api/v1/scheduler/jobs", http.MethodGet, schedulerHandler.ListRuns)},
+		{Method: http.MethodPost, Path: "/api/v1/scheduler/jobs/:job_key/run",
+			Handler: permitted("/api/v1/scheduler/jobs", http.MethodPost, idempotent(schedulerHandler.Trigger))},
+		{Method: http.MethodGet, Path: "/api/v1/open-api/endpoints",
+			Handler: permitted("/api/v1/open-api/endpoints", http.MethodGet, openAPIHandler.List)},
+		{Method: http.MethodPost, Path: "/api/v1/open-api/endpoints",
+			Handler: permitted("/api/v1/open-api/endpoints", http.MethodPost, idempotent(openAPIHandler.Create))},
+		{Method: http.MethodPut, Path: "/api/v1/open-api/endpoints/:endpoint_key",
+			Handler: permitted("/api/v1/open-api/endpoints", http.MethodPut, idempotent(openAPIHandler.Update))},
+		{Method: http.MethodDelete, Path: "/api/v1/open-api/endpoints/:endpoint_key",
+			Handler: permitted("/api/v1/open-api/endpoints", http.MethodDelete, idempotent(openAPIHandler.Delete))},
+		{Method: http.MethodPost, Path: "/api/v1/open-api/endpoints/:endpoint_key/keys",
+			Handler: permitted("/api/v1/open-api/endpoints", http.MethodPost, idempotent(openAPIHandler.IssueKey))},
+		// 固定开放入口：认证由 API Key / HMAC 完成，不走 Bearer permitted。
+		{Method: http.MethodPost, Path: "/api/v1/open/:tenant_id/:endpoint_key",
+			Handler: limitAPI(openAPIHandler.Invoke)},
+		{Method: http.MethodGet, Path: "/api/v1/open/:tenant_id/:endpoint_key",
+			Handler: limitAPI(openAPIHandler.Invoke)},
+		{Method: http.MethodPut, Path: "/api/v1/open/:tenant_id/:endpoint_key",
+			Handler: limitAPI(openAPIHandler.Invoke)},
+		{Method: http.MethodDelete, Path: "/api/v1/open/:tenant_id/:endpoint_key",
+			Handler: limitAPI(openAPIHandler.Invoke)},
 		// ---- 阶段 9：用户主体类型、谷歌验证码与其它平台授权登录信息 ----
 		// 全部设置端点由 permitted() 强制授权；唯一公开的 challenge 端点只接受短期票据，
 		// 密码正确后不提前签发访问令牌。
@@ -556,6 +735,8 @@ func New(cfg *config.Config) (*App, error) {
 	// W3C Trace Context：复用合法上游 trace-id 并回写 traceparent，供跨服务排障关联。
 	server.Use(httpx.TraceContextMiddleware)
 	server.Use(httpx.SecurityHeaders)
+	server.Use(moduleGate.RequirePath())
+
 	// 当前无弃用端点，空表为纯透传；派生平台按契约传入 DeprecationTable 即生效。
 	server.Use(httpx.DeprecationMiddleware(nil))
 	// 语言协商须早于所有业务中间件：错误提示在鉴权、幂等、限流阶段就可能产生。
@@ -605,10 +786,13 @@ func New(cfg *config.Config) (*App, error) {
 		appCache = resourceCloser(cacheClose)
 	}
 	application := &App{
-		cfg:      cfg,
-		server:   server,
-		cache:    appCache,
-		database: resourceCloser(dbClose),
+		cfg:         cfg,
+		server:      server,
+		cache:       appCache,
+		database:    resourceCloser(dbClose),
+		modules:     moduleRegistry,
+		enabledMods: append([]string(nil), enabledModules...),
+		moduleGate:  moduleGate,
 		stopCleanup: func() {
 			stopCleanup()
 			stopPolicySync()
@@ -626,6 +810,11 @@ func New(cfg *config.Config) (*App, error) {
 	})
 	application.startBackground(cleanupCtx, func(ctx context.Context) {
 		audit.RunSecurityCleanup(ctx, securityRecorder, time.Hour, audit.DefaultSecurityRetention)
+	})
+	// 产品态 Scheduler：按 Cron 触发白名单 Handler（与上列内置清理可并存；清理本身幂等）。
+	application.startBackground(cleanupCtx, func(ctx context.Context) {
+		node, _ := os.Hostname()
+		scheduler.NewWorker(schedulerStore, schedulerRegistry, node, scheduler.DefaultPollInterval).Run(ctx)
 	})
 	if features.Files {
 		application.startBackground(cleanupCtx, func(ctx context.Context) {
@@ -665,6 +854,10 @@ func New(cfg *config.Config) (*App, error) {
 			notifyStore.RunCleanup(ctx, notify.DefaultCleanupInterval,
 				notify.DefaultRetention, notify.DefaultPurgeBatch)
 		})
+	}
+
+	if err := moduleRegistry.RunStart(context.Background(), enabledModules); err != nil {
+		return nil, fmt.Errorf("模块启动失败: %w", err)
 	}
 
 	committed = true
@@ -742,6 +935,11 @@ func (a *App) shutdown() error {
 	case <-backgroundDone:
 	case <-ctx.Done():
 		errs = append(errs, fmt.Errorf("等待后台任务退出: %w", ctx.Err()))
+	}
+	if a.modules != nil {
+		if err := a.modules.RunStop(ctx, a.enabledMods); err != nil {
+			errs = append(errs, fmt.Errorf("停止模块失败: %w", err))
+		}
 	}
 	if a.cache != nil {
 		if err := a.cache.Close(); err != nil {

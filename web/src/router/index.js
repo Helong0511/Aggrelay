@@ -13,7 +13,10 @@ const VIEW_LOADERS = {
   Users: () => import('../views/Users.vue'),
   Roles: () => import('../views/Roles.vue'),
   Permissions: () => import('../views/Permissions.vue'),
+  Settings: () => import('../views/Settings.vue'),
+  Scheduler: () => import('../views/Scheduler.vue'),
   Audit: () => import('../views/Audit.vue'),
+  OpenAPI: () => import('../views/OpenAPI.vue'),
   PlatformModules: () => import('../views/platform/Modules.vue')
 }
 

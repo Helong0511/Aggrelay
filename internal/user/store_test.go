@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,8 +28,10 @@ func normalizedQuery() string {
 
 func TestFindByUsernameReturnsUser(t *testing.T) {
 	store, mock := newMockStore(t)
-	rows := sqlmock.NewRows([]string{"id", "tenant_id", "username", "password_hash", "status", "security_epoch"}).
-		AddRow("user-1", "tenant-1", "alice", "argon-hash", "active", int64(1))
+	rows := sqlmock.NewRows([]string{
+		"id", "tenant_id", "username", "password_hash", "status", "security_epoch",
+		"failed_login_attempts", "locked_until",
+	}).AddRow("user-1", "tenant-1", "alice", "argon-hash", "active", int64(1), 2, nil)
 	mock.ExpectQuery(normalizedQuery()).WithArgs("tenant-1", "alice").WillReturnRows(rows)
 
 	u, err := store.FindByUsername(context.Background(), "tenant-1", "alice")
@@ -43,6 +46,9 @@ func TestFindByUsernameReturnsUser(t *testing.T) {
 	}
 	if u.SecurityEpoch != 1 {
 		t.Fatalf("安全纪元不匹配: %d", u.SecurityEpoch)
+	}
+	if u.FailedLoginAttempts != 2 || u.LockedUntil != nil {
+		t.Fatalf("登录状态字段不匹配: %+v", u)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("SQL 期望未满足: %v", err)
@@ -74,6 +80,53 @@ func TestFindByUsernameRejectsEmptyArguments(t *testing.T) {
 	}
 	if _, err := store.FindByUsername(context.Background(), "tenant-1", " "); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("空用户名应返回 ErrInvalidArgument, got %v", err)
+	}
+}
+
+func TestIsLockedUsesFutureDeadline(t *testing.T) {
+	future := time.Now().Add(time.Minute)
+	past := time.Now().Add(-time.Minute)
+	if !IsLocked(&User{Status: StatusActive, LockedUntil: &future}) {
+		t.Fatal("锁定期限未到应视为锁定")
+	}
+	if IsLocked(&User{Status: StatusActive, LockedUntil: &past}) {
+		t.Fatal("锁定期限已过不应继续锁定")
+	}
+	if IsLocked(nil) {
+		t.Fatal("空用户不应视为锁定")
+	}
+}
+
+func TestRecordLoginFailureUpdatesCounterAndLock(t *testing.T) {
+	store, mock := newMockStore(t)
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	mock.ExpectExec("UPDATE users").
+		WithArgs(tenantID, userID, MaxLoginFailures, LockDuration.Seconds()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := store.RecordLoginFailure(context.Background(), tenantID, userID,
+		MaxLoginFailures, LockDuration); err != nil {
+		t.Fatalf("记录登录失败失败: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL 期望未满足: %v", err)
+	}
+}
+
+func TestRecordLoginSuccessClearsLock(t *testing.T) {
+	store, mock := newMockStore(t)
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	mock.ExpectExec("UPDATE users").
+		WithArgs(tenantID, userID).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := store.RecordLoginSuccess(context.Background(), tenantID, userID); err != nil {
+		t.Fatalf("记录登录成功失败: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL 期望未满足: %v", err)
 	}
 }
 
@@ -157,6 +210,25 @@ func TestCheckRejectsDisabledUser(t *testing.T) {
 	}
 }
 
+func TestCheckRejectsAllNonActiveLifecycleStatuses(t *testing.T) {
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	for _, status := range []string{
+		StatusPending, StatusFrozen, StatusDisabled, StatusClosing, StatusClosed, StatusLocked,
+	} {
+		t.Run(status, func(t *testing.T) {
+			store, mock := newMockStore(t)
+			mock.ExpectQuery(`SELECT u.security_epoch, u.status`).
+				WithArgs(tenantID, userID).
+				WillReturnRows(sqlmock.NewRows([]string{"security_epoch", "status", "tenant_active"}).
+					AddRow(int64(3), status, true))
+			if err := store.Check(context.Background(), tenantID, userID, 3); !errors.Is(err, ErrSessionInvalid) {
+				t.Fatalf("status=%s 应拒绝会话，实际 %v", status, err)
+			}
+		})
+	}
+}
+
 func TestCheckRejectsOldEpochAndAllowsCurrent(t *testing.T) {
 	tenantID := "11111111-1111-1111-1111-111111111111"
 	userID := "22222222-2222-2222-2222-222222222222"
@@ -214,7 +286,7 @@ func TestCreateRejectsInvalidUser(t *testing.T) {
 		"非法租户标识": func(u *User) { u.TenantID = "not-a-uuid" },
 		"空用户名":   func(u *User) { u.Username = " " },
 		"空哈希":    func(u *User) { u.PasswordHash = "" },
-		"非法状态":   func(u *User) { u.Status = "pending" },
+		"非法状态":   func(u *User) { u.Status = "unknown" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -228,5 +300,18 @@ func TestCreateRejectsInvalidUser(t *testing.T) {
 
 	if err := store.Create(context.Background(), nil); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("nil 用户应返回 ErrInvalidArgument，实际 %v", err)
+	}
+}
+
+func TestValidateCreateSupportsLifecycleStatuses(t *testing.T) {
+	for _, status := range []string{
+		StatusActive, StatusPending, StatusFrozen, StatusDisabled,
+		StatusClosing, StatusClosed, StatusLocked,
+	} {
+		u := validNewUser()
+		u.Status = status
+		if err := validateCreate(u); err != nil {
+			t.Fatalf("生命周期状态 %q 应受支持: %v", status, err)
+		}
 	}
 }

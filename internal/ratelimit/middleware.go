@@ -83,6 +83,12 @@ func recordRateLimited(r *http.Request, recorder audit.SecurityRecorder) {
 	}
 }
 
+// IdentityKey 构造登录身份限流键：租户标识 + 归一化用户名。
+// 用户不存在时仍按提交的用户名计次，避免枚举差异。
+func IdentityKey(tenantID, username string) string {
+	return strings.TrimSpace(tenantID) + ":" + strings.TrimSpace(username)
+}
+
 // ClientKey 返回客户端地址。仅当直连地址为回环地址时才信任 Nginx 写入的
 // X-Real-IP，且该值必须是合法 IP，避免伪造转发头绕过限流。
 func ClientKey(r *http.Request) string {

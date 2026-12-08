@@ -64,6 +64,8 @@ Auth:
   JWTIssuer: aggrelay-api
   JWTAudience: aggrelay-web
   JWTTTLMinutes: 60
+  # 确认注销时是否脱敏联系信息并替换密码哈希；默认 false。
+  AnonymizeOnClose: false
 
 RateLimit:
   LoginPerSecond: 5

@@ -64,6 +64,16 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/permission-catalog", Action: "PUT"},
 		{Object: "/api/v1/audit-logs", Action: "GET"},
 		{Object: "/api/v1/platform/modules", Action: "GET"},
+		// V2.0：系统设置 / 定时任务 / 开放 API
+		{Object: "/api/v1/system/settings", Action: "GET"},
+		{Object: "/api/v1/system/settings", Action: "PUT"},
+		{Object: "/api/v1/scheduler/jobs", Action: "GET"},
+		{Object: "/api/v1/scheduler/jobs", Action: "POST"},
+		{Object: "/api/v1/scheduler/jobs", Action: "PUT"},
+		{Object: "/api/v1/open-api/endpoints", Action: "GET"},
+		{Object: "/api/v1/open-api/endpoints", Action: "POST"},
+		{Object: "/api/v1/open-api/endpoints", Action: "PUT"},
+		{Object: "/api/v1/open-api/endpoints", Action: "DELETE"},
 		// 阶段 9：用户主体类型、谷歌验证码与其它平台授权登录信息。
 		{Object: "/api/v1/user-extensions", Action: "GET"},
 		{Object: "/api/v1/user-extensions", Action: "PUT"},
@@ -79,6 +89,16 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/user-security", Action: "GET"},
 		{Object: "/api/v1/user-security", Action: "PUT"},
 		{Object: "/api/v1/user-security", Action: "DELETE"},
+		// 用户生命周期：查询、常规状态迁移与高风险注销恢复。
+		{Object: "/api/v1/user-lifecycle", Action: "GET"},
+		{Object: "/api/v1/user-lifecycle/freeze", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/unfreeze", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/disable", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/restore", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/lock", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/close", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/close-confirm", Action: "POST"},
+		{Object: "/api/v1/user-lifecycle/restore-closed", Action: "POST"},
 	}
 }
 

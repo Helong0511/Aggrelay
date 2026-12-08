@@ -47,6 +47,42 @@ func TestListSorted(t *testing.T) {
 	}
 }
 
+type contribMod struct {
+	Static
+	perms []PermissionSpec
+	menus []MenuSpec
+	tasks []TaskSpec
+}
+
+func (c contribMod) RegisterPermissions() []PermissionSpec { return c.perms }
+func (c contribMod) RegisterMenus() []MenuSpec             { return c.menus }
+func (c contribMod) RegisterTasks() []TaskSpec             { return c.tasks }
+
+func TestCollectContributions(t *testing.T) {
+	r := NewRegistry()
+	mustRegister(t, r, Meta{Code: "core", Name: "Core", Version: "1.0.0"})
+	if err := r.Register(contribMod{
+		Static: Static{M: Meta{Code: "sys", Name: "Sys", Version: "1.0.0", Dependencies: []string{"core"}}},
+		perms:  []PermissionSpec{{Object: "/api/v1/x", Action: "GET", Code: "sys:x:read"}},
+		menus:  []MenuSpec{{Path: "/x", LabelKey: "x"}},
+		tasks:  []TaskSpec{{JobKey: "sys.job", HandlerKey: "sys.job", CronExpr: "0 * * * *", Name: "j"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.CollectPermissions([]string{"sys", "core"}); len(got) != 1 || got[0].Code != "sys:x:read" {
+		t.Fatalf("permissions: %+v", got)
+	}
+	if got := r.CollectMenus([]string{"sys"}); len(got) != 1 || got[0].Path != "/x" {
+		t.Fatalf("menus: %+v", got)
+	}
+	if got := r.CollectTasks(nil); len(got) != 1 || got[0].JobKey != "sys.job" {
+		t.Fatalf("tasks: %+v", got)
+	}
+	if got := r.CollectPermissions([]string{"core"}); len(got) != 0 {
+		t.Fatalf("core 无贡献时应为空: %+v", got)
+	}
+}
+
 func mustRegister(t *testing.T, r *Registry, m Meta) {
 	t.Helper()
 	if err := r.Register(Static{M: m}); err != nil {

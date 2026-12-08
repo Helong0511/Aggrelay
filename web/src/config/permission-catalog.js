@@ -33,6 +33,10 @@ export const PERMISSION_CATALOG = [
   { object: '/api/v1/permission-catalog', group: 'permissions', actions: ['GET', 'PUT'] },
   { object: '/api/v1/audit-logs', group: 'permissions', actions: ['GET'] },
   { object: '/api/v1/platform/modules', group: 'platform', actions: ['GET'] },
+  // V2.0：系统设置 / 定时任务 / 开放 API
+  { object: '/api/v1/system/settings', group: 'system', actions: ['GET', 'PUT'] },
+  { object: '/api/v1/scheduler/jobs', group: 'system', actions: ['GET', 'POST', 'PUT'] },
+  { object: '/api/v1/open-api/endpoints', group: 'platform', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   // 阶段 9：用户主体类型 / 谷歌验证码 / 其它平台授权登录信息。
   {
     object: '/api/v1/user-extensions', group: 'userExtensions',
@@ -49,7 +53,17 @@ export const PERMISSION_CATALOG = [
   {
     object: '/api/v1/user-security', group: 'userSecurity',
     actions: ['GET', 'PUT', 'DELETE'], settings: true
-  }
+  },
+  // 用户生命周期状态查询与受控迁移。
+  { object: '/api/v1/user-lifecycle', group: 'userLifecycle', actions: ['GET'], settings: true },
+  { object: '/api/v1/user-lifecycle/freeze', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/unfreeze', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/disable', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/restore', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/lock', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/close', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/close-confirm', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/user-lifecycle/restore-closed', group: 'userLifecycle', actions: ['POST'], settings: true }
 ]
 
 /**

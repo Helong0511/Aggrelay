@@ -2,8 +2,8 @@
 -- Aggrelay 标准平台全量基线 · 03 创建约束（外键 / CHECK / 域约束）
 -- 目标 PostgreSQL 16 / UTF-8 / UTC。
 --
--- 【事实源】deploy/migrations 中通过 ALTER TABLE ... ADD CONSTRAINT 追加的 24 个具名约束
---   （0007 / 0016 / 0018），加上 files_status_check 的最终态，一比一落地。
+-- 【事实源】deploy/migrations 中通过 ALTER TABLE ... ADD CONSTRAINT 追加的 27 个具名约束
+--   （0007 / 0016 / 0018 / 0027），加上 files_status_check 的最终态，一比一落地。
 --   0021 的 id=1 CHECK 为建表内联约束，已合并在 02_创建表结构.sql，不在此重复。
 -- 【NOT VALID 说明】迁移对部分约束使用 NOT VALID，仅为兼容已存在历史数据的升级场景；
 --   本基线面向全新空库，没有历史行，因此这里直接建立完全生效（convalidated = true）的约束。
@@ -73,6 +73,19 @@ ALTER TABLE users ADD CONSTRAINT users_profile_check
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_parent_user_fk;
 ALTER TABLE users ADD CONSTRAINT users_parent_user_fk
     FOREIGN KEY (parent_user_id) REFERENCES users (id) ON DELETE SET NULL;
+
+-- 0027：生命周期状态枚举与原因长度（最终态；迁移侧 DROP+ADD）
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
+ALTER TABLE users ADD CONSTRAINT users_status_check
+    CHECK (status IN ('active', 'pending', 'frozen', 'disabled', 'closing', 'closed', 'locked'));
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_reason_check;
+ALTER TABLE users ADD CONSTRAINT users_status_reason_check
+    CHECK (octet_length(status_reason) <= 500);
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_remark_check;
+ALTER TABLE users ADD CONSTRAINT users_status_remark_check
+    CHECK (octet_length(status_remark) <= 2000);
 
 -- ----------------------------------------------------------------------------
 -- 3. audit_logs：设置变更追溯字段约束（0016，共 4 个）

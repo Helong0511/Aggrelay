@@ -74,7 +74,7 @@ WHERE NOT EXISTS (
 ON CONFLICT DO NOTHING;
 
 -- ----------------------------------------------------------------------------
--- 2. 功能点清单（0016×30 + 0018×10 + 0023×1 + 0024×3 = 44）
+-- 2. 功能点清单（0016×30 + 0018×10 + 0023×1 + 0024×3 + 0026×9 + 0027×9 = 62）
 -- ----------------------------------------------------------------------------
 INSERT INTO permission_catalog (object, action, module, label, description, is_sensitive, sort_order)
 VALUES
@@ -139,6 +139,41 @@ VALUES
      '超级管理员清除任意用户谷歌验证密钥、恢复码与绑定状态', true, 842)
 ON CONFLICT (object, action) DO NOTHING;
 
+INSERT INTO permission_catalog (object, action, module, label, description, is_sensitive, sort_order, code)
+VALUES
+    ('/api/v1/system/settings', 'GET',  'system', '系统设置查看', '查看租户普通系统配置', false, 700, 'system:config:read'),
+    ('/api/v1/system/settings', 'PUT',  'system', '系统设置修改', '修改租户普通系统配置（不含密钥）', true, 710, 'system:config:write'),
+    ('/api/v1/scheduler/jobs',  'GET',  'system', '定时任务查看', '查看定时任务定义与执行记录', false, 720, 'system:scheduler:list'),
+    ('/api/v1/scheduler/jobs',  'POST', 'system', '定时任务变更', '创建、启停或触发定时任务', true, 730, 'system:scheduler:manage'),
+    ('/api/v1/scheduler/jobs',  'PUT',  'system', '定时任务更新', '更新定时任务定义', true, 740, 'system:scheduler:update'),
+    ('/api/v1/open-api/endpoints', 'GET',  'platform', '开放 API 查看', '查看临时/开放 API 定义', false, 800, 'system:openapi:list'),
+    ('/api/v1/open-api/endpoints', 'POST', 'platform', '开放 API 创建', '创建开放 API 定义', true, 810, 'system:openapi:create'),
+    ('/api/v1/open-api/endpoints', 'PUT',  'platform', '开放 API 更新', '更新或启停开放 API', true, 820, 'system:openapi:update'),
+    ('/api/v1/open-api/endpoints', 'DELETE', 'platform', '开放 API 删除', '删除开放 API 定义', true, 830, 'system:openapi:delete')
+ON CONFLICT (object, action) DO NOTHING;
+
+INSERT INTO permission_catalog (object, action, module, label, description, is_sensitive, sort_order, code)
+VALUES
+    ('/api/v1/user-lifecycle', 'GET', 'userLifecycle', '账户状态查看',
+     '查看用户生命周期状态与变更记录', false, 850, 'system:user:lifecycle:read'),
+    ('/api/v1/user-lifecycle/freeze', 'POST', 'userLifecycle', '冻结账户',
+     '冻结用户账户并可设置冻结期限', true, 851, 'system:user:lifecycle:freeze'),
+    ('/api/v1/user-lifecycle/unfreeze', 'POST', 'userLifecycle', '解除冻结',
+     '解除用户冻结状态', true, 852, 'system:user:lifecycle:unfreeze'),
+    ('/api/v1/user-lifecycle/disable', 'POST', 'userLifecycle', '禁用账户',
+     '禁用用户账户', true, 853, 'system:user:lifecycle:disable'),
+    ('/api/v1/user-lifecycle/restore', 'POST', 'userLifecycle', '恢复账户',
+     '恢复禁用或锁定账户（不含已注销）', true, 854, 'system:user:lifecycle:restore'),
+    ('/api/v1/user-lifecycle/lock', 'POST', 'userLifecycle', '锁定账户',
+     '管理员锁定用户账户', true, 855, 'system:user:lifecycle:lock'),
+    ('/api/v1/user-lifecycle/close', 'POST', 'userLifecycle', '注销申请处理',
+     '提交或取消账户注销流程', true, 856, 'system:user:lifecycle:close'),
+    ('/api/v1/user-lifecycle/close-confirm', 'POST', 'userLifecycle', '确认注销',
+     '确认完成账户注销（极高风险）', true, 857, 'system:user:lifecycle:close_confirm'),
+    ('/api/v1/user-lifecycle/restore-closed', 'POST', 'userLifecycle', '恢复已注销账户',
+     '受控恢复已注销账户（极高风险）', true, 858, 'system:user:lifecycle:restore_closed')
+ON CONFLICT (object, action) DO NOTHING;
+
 -- ----------------------------------------------------------------------------
 -- 3. 其它平台授权登录目录
 -- ----------------------------------------------------------------------------
@@ -155,7 +190,7 @@ VALUES
 ON CONFLICT (name) DO NOTHING;
 
 -- ----------------------------------------------------------------------------
--- 4. Casbin 策略基线（10 个 INSERT 块，与迁移 0014/0017/0019/0023/0024 块数对齐）
+-- 4. Casbin 策略基线（14 个 INSERT 块，与迁移 0014/0017/0019/0023/0024/0025/0026/0027 块数对齐）
 --    p：v0=角色, v1=租户, v2=对象, v3=动作
 -- ----------------------------------------------------------------------------
 
@@ -331,7 +366,7 @@ WHERE r.name IN ('agent', 'customer')
   )
 ON CONFLICT DO NOTHING;
 
--- [10/10] 占位对齐块：通知已读等补充只读（保持与迁移 INSERT 块数一致）
+-- [10/11] 占位对齐块：通知已读等补充只读（保持与迁移 INSERT 块数一致）
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
 SELECT 'p', r.name, r.tenant_id::text, '/api/v1/notifications', 'POST'
 FROM roles r
@@ -343,14 +378,106 @@ WHERE r.name IN ('finance', 'operations', 'operator')
   )
 ON CONFLICT DO NOTHING;
 
+-- [11/12] 0025 customer 角色业务只读补齐
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', r.name, r.tenant_id::text, v.obj, v.act
+FROM roles r
+CROSS JOIN (VALUES
+    ('/api/v1/files', 'GET'),
+    ('/api/v1/tasks', 'GET'),
+    ('/api/v1/notifications', 'GET'),
+    ('/api/v1/notifications', 'POST')
+) AS v(obj, act)
+WHERE r.name = 'customer'
+  AND r.deleted_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM permission_catalog pc WHERE pc.object = v.obj AND pc.action = v.act
+  )
+ON CONFLICT DO NOTHING;
+
+-- [12/14] V2.0 系统设置 / 定时任务 / 开放 API（0026）
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, v.obj, v.act
+FROM tenants t
+CROSS JOIN (VALUES
+    ('/api/v1/system/settings', 'GET'),
+    ('/api/v1/system/settings', 'PUT'),
+    ('/api/v1/scheduler/jobs', 'GET'),
+    ('/api/v1/scheduler/jobs', 'POST'),
+    ('/api/v1/scheduler/jobs', 'PUT'),
+    ('/api/v1/open-api/endpoints', 'GET'),
+    ('/api/v1/open-api/endpoints', 'POST'),
+    ('/api/v1/open-api/endpoints', 'PUT'),
+    ('/api/v1/open-api/endpoints', 'DELETE')
+) AS v(obj, act)
+WHERE NOT EXISTS (
+    SELECT 1 FROM casbin_rule c
+    WHERE c.ptype = 'p' AND c.v0 = 'admin' AND c.v1 = t.id::text
+      AND c.v2 = v.obj AND c.v3 = v.act
+)
+ON CONFLICT DO NOTHING;
+
+-- [13/14] 用户生命周期：admin 全量（0027）
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, v.obj, v.act
+FROM tenants t
+CROSS JOIN (VALUES
+    ('/api/v1/user-lifecycle', 'GET'),
+    ('/api/v1/user-lifecycle/freeze', 'POST'),
+    ('/api/v1/user-lifecycle/unfreeze', 'POST'),
+    ('/api/v1/user-lifecycle/disable', 'POST'),
+    ('/api/v1/user-lifecycle/restore', 'POST'),
+    ('/api/v1/user-lifecycle/lock', 'POST'),
+    ('/api/v1/user-lifecycle/close', 'POST'),
+    ('/api/v1/user-lifecycle/close-confirm', 'POST'),
+    ('/api/v1/user-lifecycle/restore-closed', 'POST')
+) AS v(obj, act)
+WHERE EXISTS (
+    SELECT 1 FROM permission_catalog pc
+    WHERE pc.object = v.obj AND pc.action = v.act
+)
+ON CONFLICT DO NOTHING;
+
+-- [14/14] 用户生命周期：manager 中风险操作（0027）
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'manager', t.id::text, v.obj, v.act
+FROM tenants t
+CROSS JOIN (VALUES
+    ('/api/v1/user-lifecycle', 'GET'),
+    ('/api/v1/user-lifecycle/freeze', 'POST'),
+    ('/api/v1/user-lifecycle/unfreeze', 'POST'),
+    ('/api/v1/user-lifecycle/lock', 'POST')
+) AS v(obj, act)
+WHERE EXISTS (
+    SELECT 1 FROM permission_catalog pc
+    WHERE pc.object = v.obj AND pc.action = v.act
+)
+ON CONFLICT DO NOTHING;
+
 -- ----------------------------------------------------------------------------
--- 5. 平台模块目录（0023）
+-- 5. 内置定时任务（0026 + 0028）
+-- ----------------------------------------------------------------------------
+INSERT INTO scheduler_jobs (job_key, name, cron_expr, handler_key, enabled, timeout_seconds, description, module_code)
+VALUES
+    ('system.idempotency.cleanup', '幂等键清理', '0 */1 * * *', 'system.idempotency.cleanup', true, 120,
+     '清理过期幂等键', 'system.scheduler'),
+    ('system.security.cleanup', '安全事件清理', '15 */6 * * *', 'system.security.cleanup', true, 120,
+     '按保留期清理安全事件', 'system.scheduler'),
+    ('system.userlife.unfreeze_expired', '冻结到期自动解冻', '*/5 * * * *', 'system.userlife.unfreeze_expired', true, 120,
+     '扫描 status=frozen 且 status_until 已到期的账户并自动解冻', 'system.scheduler')
+ON CONFLICT (job_key) DO NOTHING;
+
+-- ----------------------------------------------------------------------------
+-- 6. 平台模块目录（0023 + 0026）
 -- ----------------------------------------------------------------------------
 INSERT INTO platform_modules (code, name, description, latest_version, feature_key, is_core) VALUES
     ('user.core', '用户中心', '用户、登录会话与主体扩展', '1.0.0', '', TRUE),
     ('tenant.core', '租户中心', '多租户隔离基础', '1.0.0', '', TRUE),
     ('authz.core', '授权中心', 'RBAC / Casbin 操作权限', '1.0.0', '', TRUE),
     ('audit.core', '审计中心', '审计日志与安全事件', '1.0.0', '', TRUE),
+    ('system.config', '系统设置', '租户普通系统配置', '1.0.0', '', TRUE),
+    ('system.scheduler', '定时任务', '统一 Cron 调度与执行记录', '1.0.0', '', TRUE),
+    ('system.openapi', '开放 API', '临时/可配置 API 接入', '1.0.0', '', FALSE),
     ('registration.core', '注册审批', '开放注册与审批', '1.0.0', 'registration', FALSE),
     ('file.center', '文件中心', '文件上传下载与元数据', '1.0.0', 'files', FALSE),
     ('file.chunked', '分片上传', '大文件分片与断点续传', '1.0.0', 'chunkedUpload', FALSE),

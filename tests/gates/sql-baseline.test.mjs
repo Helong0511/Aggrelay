@@ -137,7 +137,7 @@ test("G17-03 表集合与迁移最终态一致，不引入第二套结构", () =
   const expected = uniq([...migTables, "schema_migrations"]);
   assert.ok(sameSet(sqlTables, expected),
     `表集合不一致：迁移最终态 ${expected.length} 张，基线 ${sqlTables.length} 张`);
-  assert.equal(sqlTables.length, 28, "标准平台应为 28 张表");
+  assert.equal(sqlTables.length, 35, "标准平台应为 35 张表（含用户生命周期流水）");
   // 关键字段合并：0001 基础 + 0016 详细设置 + 0018 主体类型
   for (const col of ["subject_type", "parent_user_id", "external_ref", "profile",
     "display_name", "must_change_password", "password_hash", "deleted_at",
@@ -154,19 +154,20 @@ test("G17-03 表集合与迁移最终态一致，不引入第二套结构", () =
 test("G17-04 索引全部覆盖且无凭空新增", () => {
   assert.ok(sameSet(sqlIndexes, migIndexes),
     `索引集合不一致：迁移 ${migIndexes.length} 个，基线 ${sqlIndexes.length} 个`);
-  assert.equal(sqlIndexes.length, 50, "索引数量应为 50");
+  assert.equal(sqlIndexes.length, 60, "索引数量应为 60（含开放 API Key 归属索引）");
   for (const key of ["users_profile_gin_idx", "users_tenant_username_uniq",
     "casbin_rule_p_tenant_subject_idx", "casbin_rule_g_tenant_user_idx",
-    "sys_event_outbox_claim_idx", "user_external_tenant_provider_uid_uniq"]) {
+    "sys_event_outbox_claim_idx", "user_external_tenant_provider_uid_uniq",
+    "api_endpoint_keys_owner_idx"]) {
     assert.ok(sqlIndexes.includes(key), `缺少关键索引 ${key}`);
   }
   assert.match(sql04, /USING GIN \(profile\)/, "缺少 profile 的 GIN 索引");
 });
 
-test("G17-05 24 个追加具名约束与外键全部覆盖", () => {
+test("G17-05 27 个追加具名约束与外键全部覆盖", () => {
   assert.ok(sameSet(sqlAdded, migAdded),
     `追加约束集合不一致：迁移 ${migAdded.length} 个，基线 ${sqlAdded.length} 个`);
-  assert.equal(sqlAdded.length, 24, "追加具名约束应为 24 个");
+  assert.equal(sqlAdded.length, 27, "追加具名约束应为 27 个");
   for (const key of ["users_subject_type_check", "users_parent_user_fk",
     "user_external_provider_fk", "casbin_rule_domain_check", "audit_logs_after_check"]) {
     assert.ok(sqlAdded.includes(key), `缺少关键约束 ${key}`);
@@ -218,7 +219,7 @@ test("G17-08 初始化数据、权限清单与策略四处同源，且不内置�
   const catalogRows = [...sql07.matchAll(
     /^\s*\('(\/api\/v1\/[^']+)',\s*'(GET|POST|PUT|DELETE|PATCH)',\s*'[a-zA-Z]+',/gm)]
     .map((m) => `${m[1]} ${m[2]}`);
-  assert.equal(catalogRows.length, 44, "功能点清单应为 44 条");
+  assert.equal(catalogRows.length, 62, "功能点清单应为 62 条（含用户生命周期）");
   const migCatalogRows = [...migrationText.matchAll(
     /^\s*\('(\/api\/v1\/[^']+)',\s*'(GET|POST|PUT|DELETE|PATCH)',\s*'[a-zA-Z]+',/gm)]
     .map((m) => `${m[1]} ${m[2]}`);
@@ -237,7 +238,7 @@ test("G17-08 初始化数据、权限清单与策略四处同源，且不内置�
   const sqlPolicyBlocks = (sql07.match(/INSERT\s+INTO\s+casbin_rule/gi) || []).length;
   const migPolicyBlocks = (migrationText.match(/INSERT\s+INTO\s+casbin_rule/gi) || []).length;
   assert.equal(sqlPolicyBlocks, migPolicyBlocks, "Casbin 策略基线块数与迁移不一致");
-  assert.equal(sqlPolicyBlocks, 10, "策略基线应为 10 个 INSERT 块");
+  assert.equal(sqlPolicyBlocks, 14, "策略基线应为 14 个 INSERT 块（含用户生命周期）");
   assert.match(sql07, /ON CONFLICT DO NOTHING/, "策略基线必须幂等且不覆盖管理员自定义授权");
 
   assert.match(sql07, /INSERT INTO tenants/, "标准安装必须初始化首个租户");

@@ -56,9 +56,11 @@ func validConfig() Config {
 			JWTTTLMinutes: 60,
 		},
 		RateLimit: RateLimitConf{
-			LoginPerSecond: 5,
-			LoginBurst:     10,
-			MaxKeys:        10000,
+			LoginPerSecond:         5,
+			LoginBurst:             10,
+			LoginIdentityPerSecond: 0.2,
+			LoginIdentityBurst:     5,
+			MaxKeys:                10000,
 		},
 		FileStorage: FileStorageConf{
 			RootDir:                      "./data/files",
@@ -235,6 +237,18 @@ func TestValidateRejectsInvalidRateLimitConfig(t *testing.T) {
 	c.RateLimit.LoginBurst = 0
 	if err := c.Validate(); err == nil {
 		t.Fatal("限流突发额度为 0 应被拒绝")
+	}
+
+	c = validConfig()
+	c.RateLimit.LoginIdentityPerSecond = 0.01
+	if err := c.Validate(); err == nil {
+		t.Fatal("身份限流速率过低应被拒绝")
+	}
+
+	c = validConfig()
+	c.RateLimit.LoginIdentityBurst = 0
+	if err := c.Validate(); err == nil {
+		t.Fatal("身份限流突发额度为 0 应被拒绝")
 	}
 
 	c = validConfig()
@@ -425,6 +439,8 @@ Auth:
 RateLimit:
   LoginPerSecond: 5
   LoginBurst: 10
+  LoginIdentityPerSecond: 0.2
+  LoginIdentityBurst: 5
   MaxKeys: 10000
 FileStorage:
   RootDir: ./data/files

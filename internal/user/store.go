@@ -17,6 +17,22 @@ import (
 const (
 	// StatusActive 是允许登录的唯一用户状态。
 	StatusActive = "active"
+	// StatusPending 是等待激活状态。
+	StatusPending = "pending"
+	// StatusFrozen 是平台冻结状态。
+	StatusFrozen = "frozen"
+	// StatusDisabled 是管理员禁用状态。
+	StatusDisabled = "disabled"
+	// StatusClosing 是注销处理中状态。
+	StatusClosing = "closing"
+	// StatusClosed 是已注销状态。
+	StatusClosed = "closed"
+	// StatusLocked 是管理员设置的锁定状态。
+	StatusLocked = "locked"
+	// MaxLoginFailures 是触发临时登录锁定的连续失败次数。
+	MaxLoginFailures = 5
+	// LockDuration 是登录失败达到阈值后的默认锁定时长。
+	LockDuration = 15 * time.Minute
 	// MinUsernameLength 是用户名字节长度下限。
 	MinUsernameLength = 3
 	// MaxUsernameLength 是用户名字节长度上限。
@@ -54,24 +70,35 @@ var (
 
 // User 是登录所需的最小用户视图。
 type User struct {
-	ID            string
-	TenantID      string
-	Username      string
-	PasswordHash  string
-	Status        string
-	SecurityEpoch int64
+	ID                  string
+	TenantID            string
+	Username            string
+	PasswordHash        string
+	Status              string
+	SecurityEpoch       int64
+	FailedLoginAttempts int
+	LockedUntil         *time.Time
 }
 
 // Active 表示用户是否允许登录。
 func (u *User) Active() bool { return u.Status == StatusActive }
 
+// IsLocked 判断用户是否仍处于临时登录锁定期。
+// 管理员设置的永久 locked 状态仍由 Active 拒绝，避免过期锁自动覆盖人工禁用。
+func IsLocked(u *User) bool {
+	return u != nil && u.LockedUntil != nil && u.LockedUntil.After(time.Now())
+}
+
 // Store 抽象用户查询与创建。
 type Store interface {
 	FindByUsername(ctx context.Context, tenantID, username string) (*User, error)
 	Create(ctx context.Context, u *User) error
+	RecordLoginFailure(ctx context.Context, tenantID, userID string, maxAttempts int, lockDuration time.Duration) error
+	RecordLoginSuccess(ctx context.Context, tenantID, userID string) error
 }
 
-const findQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch
+const findQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch,
+failed_login_attempts, locked_until
 FROM users
 WHERE tenant_id = $1::uuid AND username = $2 AND deleted_at IS NULL`
 
@@ -91,15 +118,80 @@ func (s *PostgresStore) FindByUsername(ctx context.Context, tenantID, username s
 		return nil, ErrInvalidArgument
 	}
 	var u User
+	var lockedUntil sql.NullTime
 	err := s.db.QueryRowContext(ctx, findQuery, tenantID, username).
-		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status, &u.SecurityEpoch)
+		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status, &u.SecurityEpoch,
+			&u.FailedLoginAttempts, &lockedUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("查询用户失败: %w", err)
 	}
+	if lockedUntil.Valid {
+		value := lockedUntil.Time.UTC()
+		u.LockedUntil = &value
+	}
 	return &u, nil
+}
+
+const recordLoginFailureQuery = `UPDATE users
+SET failed_login_attempts = CASE
+      WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1
+      ELSE failed_login_attempts + 1
+    END,
+    locked_until = CASE
+      WHEN (CASE
+        WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1
+        ELSE failed_login_attempts + 1
+      END) >= $3 THEN now() + make_interval(secs => $4::double precision)
+      WHEN locked_until IS NOT NULL AND locked_until <= now() THEN NULL
+      ELSE locked_until
+    END,
+    updated_at = now()
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`
+
+// RecordLoginFailure 原子累计密码失败次数；达到阈值后设置临时锁定期限。
+// 已过期锁定在本次尝试中从一次失败重新计数，避免过期后立即再次锁定。
+func (s *PostgresStore) RecordLoginFailure(ctx context.Context, tenantID, userID string,
+	maxAttempts int, lockDuration time.Duration) error {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(userID); err != nil || maxAttempts <= 0 || lockDuration <= 0 {
+		return ErrInvalidArgument
+	}
+	result, err := s.db.ExecContext(ctx, recordLoginFailureQuery, tenantID, userID,
+		maxAttempts, lockDuration.Seconds())
+	if err != nil {
+		return fmt.Errorf("记录登录失败失败: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+const recordLoginSuccessQuery = `UPDATE users
+SET failed_login_attempts = 0, locked_until = NULL, last_login_at = now(), updated_at = now()
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`
+
+// RecordLoginSuccess 清除临时登录锁定状态并更新最后登录时间。
+func (s *PostgresStore) RecordLoginSuccess(ctx context.Context, tenantID, userID string) error {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(userID); err != nil {
+		return ErrInvalidArgument
+	}
+	result, err := s.db.ExecContext(ctx, recordLoginSuccessQuery, tenantID, userID)
+	if err != nil {
+		return fmt.Errorf("记录登录成功失败: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 const createQuery = `INSERT INTO users (id, tenant_id, username, password_hash, status)
@@ -135,10 +227,14 @@ type Summary struct {
 
 // 列表状态过滤取值。
 const (
-	ListStatusActive   = "active"
-	ListStatusDisabled = "disabled"
-	// ListStatusLocked 允许管理员按锁定状态筛选，0016 起用户设置界面可直接设置 locked。
-	ListStatusLocked = "locked"
+	ListStatusActive   = StatusActive
+	ListStatusPending  = StatusPending
+	ListStatusFrozen   = StatusFrozen
+	ListStatusDisabled = StatusDisabled
+	ListStatusClosing  = StatusClosing
+	ListStatusClosed   = StatusClosed
+	// ListStatusLocked 允许管理员按管理员锁定状态筛选。
+	ListStatusLocked = StatusLocked
 )
 
 // ListOptions 描述用户列表的过滤与游标条件。
@@ -146,7 +242,7 @@ const (
 type ListOptions struct {
 	Limit    int
 	Username string    // 非空时按用户名子串大小写不敏感过滤
-	Status   string    // active / disabled / locked；为空时不过滤
+	Status   string    // 生命周期状态；为空时不过滤
 	After    time.Time // 非零时只返回排序位置在该时间与标识之后的记录
 	AfterID  string    // 与 After 配对的用户标识，必须是合法 UUID
 }
@@ -181,8 +277,8 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 		return nil, fmt.Errorf("%w: 用户名过滤必须为不超过 128 字节的合法 UTF-8", ErrInvalidArgument)
 	}
 	status := strings.TrimSpace(opts.Status)
-	if status != "" && status != ListStatusActive && status != ListStatusDisabled && status != ListStatusLocked {
-		return nil, fmt.Errorf("%w: 状态过滤仅支持 active、disabled 或 locked", ErrInvalidArgument)
+	if status != "" && !validStatus(status) {
+		return nil, fmt.Errorf("%w: 状态过滤值不受支持", ErrInvalidArgument)
 	}
 	fetch := opts.Limit + 1
 	var (
@@ -219,7 +315,8 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 	return out, nil
 }
 
-const findByIDQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch
+const findByIDQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch,
+failed_login_attempts, locked_until
 FROM users
 WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`
 
@@ -232,13 +329,19 @@ func (s *PostgresStore) FindByID(ctx context.Context, tenantID, id string) (*Use
 		return nil, ErrInvalidArgument
 	}
 	var u User
+	var lockedUntil sql.NullTime
 	err := s.db.QueryRowContext(ctx, findByIDQuery, tenantID, id).
-		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status, &u.SecurityEpoch)
+		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status, &u.SecurityEpoch,
+			&u.FailedLoginAttempts, &lockedUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+	if lockedUntil.Valid {
+		value := lockedUntil.Time.UTC()
+		u.LockedUntil = &value
 	}
 	return &u, nil
 }
@@ -341,10 +444,18 @@ func validateCreate(u *User) error {
 	if strings.TrimSpace(u.Username) == "" || strings.TrimSpace(u.PasswordHash) == "" {
 		return ErrInvalidArgument
 	}
-	switch u.Status {
-	case "active", "disabled", "locked":
-	default:
+	if !validStatus(u.Status) {
 		return fmt.Errorf("%w: 用户状态不受支持", ErrInvalidArgument)
 	}
 	return nil
+}
+
+func validStatus(status string) bool {
+	switch status {
+	case StatusActive, StatusPending, StatusFrozen, StatusDisabled, StatusClosing,
+		StatusClosed, StatusLocked:
+		return true
+	default:
+		return false
+	}
 }

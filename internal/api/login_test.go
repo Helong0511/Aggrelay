@@ -23,12 +23,16 @@ const (
 )
 
 type stubStore struct {
-	u        *user.User
-	err      error
-	users    []*user.User
-	errs     []error
-	hits     int
-	username string
+	u               *user.User
+	err             error
+	users           []*user.User
+	errs            []error
+	hits            int
+	username        string
+	failureHits     int
+	successHits     int
+	loginFailureErr error
+	loginSuccessErr error
 }
 
 func (s *stubStore) FindByUsername(_ context.Context, _, username string) (*user.User, error) {
@@ -46,6 +50,16 @@ func (s *stubStore) FindByUsername(_ context.Context, _, username string) (*user
 		return s.users[index], err
 	}
 	return s.u, s.err
+}
+
+func (s *stubStore) RecordLoginFailure(context.Context, string, string, int, time.Duration) error {
+	s.failureHits++
+	return s.loginFailureErr
+}
+
+func (s *stubStore) RecordLoginSuccess(context.Context, string, string) error {
+	s.successHits++
+	return s.loginSuccessErr
 }
 
 type stubIssuer struct {
@@ -122,6 +136,9 @@ func TestLoginSuccess(t *testing.T) {
 	if store.username != "alice" {
 		t.Fatalf("登录用户名应规范化为小写, got %q", store.username)
 	}
+	if store.successHits != 1 {
+		t.Fatalf("登录成功应清零失败状态，实际调用 %d 次", store.successHits)
+	}
 }
 
 type stubTenantResolver struct {
@@ -173,6 +190,42 @@ func TestLoginRejectsWrongPassword(t *testing.T) {
 	if issuer.token != "unused" || issuer.tenant != "" {
 		t.Fatal("凭据失败时不应签发令牌")
 	}
+	if store.failureHits != 1 {
+		t.Fatalf("密码错误应记录一次失败，实际 %d", store.failureHits)
+	}
+}
+
+func TestLoginRejectsLockedAccountWithoutVerifyingPassword(t *testing.T) {
+	locked := activeUser(t, testPassword)
+	until := time.Now().Add(time.Hour)
+	locked.LockedUntil = &until
+	store := &stubStore{u: locked}
+	recorder := &stubRecorder{}
+	handler := newLoginHandlerWithAudit(t, store, &stubIssuer{token: "unused"}, recorder)
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, response, http.StatusForbidden, "account_locked")
+	if store.hits != 1 || store.failureHits != 0 || store.successHits != 0 {
+		t.Fatalf("锁定账号不得继续认证或改写计数: %+v", store)
+	}
+	if len(recorder.events) != 1 || recorder.events[0].Reason != "account_locked" {
+		t.Fatalf("锁定拒绝应记录 account_locked 审计: %+v", recorder.events)
+	}
+}
+
+func TestLoginReturnsInternalErrorWhenFailureCannotBeRecorded(t *testing.T) {
+	store := &stubStore{
+		u:               activeUser(t, testPassword),
+		loginFailureErr: errors.New("write failed"),
+	}
+	handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"wrong"}`))
+
+	assertLoginError(t, response, http.StatusInternalServerError, "internal_error")
 }
 
 func TestLoginHidesUnknownUser(t *testing.T) {
@@ -189,15 +242,34 @@ func TestLoginHidesUnknownUser(t *testing.T) {
 	}
 }
 
-func TestLoginRejectsInactiveUser(t *testing.T) {
-	inactive := activeUser(t, testPassword)
-	inactive.Status = "disabled"
-	handler := newLoginHandler(t, &stubStore{u: inactive}, &stubIssuer{token: "unused"})
+func TestLoginReturnsExplicitCodeAfterCorrectPassword(t *testing.T) {
+	cases := []struct {
+		status string
+		code   string
+	}{
+		{"frozen", "account_frozen"},
+		{"disabled", "account_disabled"},
+		{"closing", "account_closing"},
+		{"closed", "account_closed"},
+		{"pending", "account_pending"},
+		{"locked", "account_locked"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.status, func(t *testing.T) {
+			inactive := activeUser(t, testPassword)
+			inactive.Status = tc.status
+			store := &stubStore{u: inactive}
+			handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
 
-	recorder := httptest.NewRecorder()
-	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+			recorder := httptest.NewRecorder()
+			handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
 
-	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+			assertLoginError(t, recorder, http.StatusForbidden, tc.code)
+			if store.failureHits != 0 || store.successHits != 0 {
+				t.Fatalf("密码正确但状态不可登录时不得改写登录计数: %+v", store)
+			}
+		})
+	}
 }
 
 func TestLoginRechecksUserBeforeIssuingToken(t *testing.T) {
@@ -211,7 +283,7 @@ func TestLoginRechecksUserBeforeIssuingToken(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
 
-	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+	assertLoginError(t, recorder, http.StatusForbidden, "account_disabled")
 	if store.hits != 2 {
 		t.Fatalf("签发前必须重新查询用户，实际查询 %d 次", store.hits)
 	}
@@ -253,6 +325,9 @@ func TestLoginRecheckRoutesNewlyEnabledMFAIntoChallenge(t *testing.T) {
 	}
 	if issuer.tenant != "" {
 		t.Fatal("MFA 已开启时不得签发访问令牌")
+	}
+	if store.successHits != 1 {
+		t.Fatalf("进入 MFA 挑战前应清零密码失败计数，实际 %d", store.successHits)
 	}
 }
 

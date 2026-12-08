@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,6 +25,9 @@ import (
 	"aggrelay/internal/authz"
 	"aggrelay/internal/user"
 )
+
+// 与 permission_catalog_code_check 对齐（空串在 Resolve 入口另行拒绝）。
+var permissionCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_.:-]{1,127}$`)
 
 var (
 	// ErrNotFound 表示目标不存在；跨租户与不存在统一返回此错误，避免探测。
@@ -36,6 +40,8 @@ var (
 	ErrProtectedRole = errors.New("内置角色不可删除或改名")
 	// ErrRoleInUse 表示角色仍被用户绑定或仍持有权限策略。
 	ErrRoleInUse = errors.New("角色仍被引用，请先解除绑定或清空权限")
+	// ErrLastAdmin 表示变更会使租户失去最后一名有效超级管理员。
+	ErrLastAdmin = errors.New("必须保留至少一名有效超级管理员")
 )
 
 // Role 是角色定义及其运行时统计（权限数、绑定用户数）。
@@ -66,6 +72,7 @@ type RoleInput struct {
 }
 
 // PermissionPoint 是功能点登记项。Enabled 只控制权限矩阵展示，不是授权开关。
+// Code 为可选语义权限码（双轨兼容）；鉴权事实源仍是 object+action。
 type PermissionPoint struct {
 	ID          int64     `json:"id"`
 	Object      string    `json:"object"`
@@ -77,6 +84,7 @@ type PermissionPoint struct {
 	Enabled     bool      `json:"enabled"`
 	SortOrder   int       `json:"sort_order"`
 	InUse       bool      `json:"in_use"`
+	Code        string    `json:"code,omitempty"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
@@ -402,7 +410,7 @@ func validRoleName(name string) bool {
 }
 
 const permissionSelect = `SELECT id, object, action, module, label, description,
-is_sensitive, enabled, sort_order, in_use, updated_at FROM v_permission_catalog`
+is_sensitive, enabled, sort_order, in_use, code, updated_at FROM v_permission_catalog`
 
 // ListPermissionCatalog 返回系统级功能点清单（展示顺序稳定）。
 func (s *Store) ListPermissionCatalog(ctx context.Context) ([]PermissionPoint, error) {
@@ -417,12 +425,30 @@ func (s *Store) ListPermissionCatalog(ctx context.Context) ([]PermissionPoint, e
 		var p PermissionPoint
 		if err := rows.Scan(&p.ID, &p.Object, &p.Action, &p.Module, &p.Label,
 			&p.Description, &p.IsSensitive, &p.Enabled, &p.SortOrder, &p.InUse,
-			&p.UpdatedAt); err != nil {
+			&p.Code, &p.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("读取功能点失败: %w", err)
 		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// ResolvePermissionCode 将语义码解析为 path+method；未知码返回 ErrNotFound。
+func (s *Store) ResolvePermissionCode(ctx context.Context, code string) (object, action string, err error) {
+	code = strings.TrimSpace(code)
+	if code == "" || !permissionCodePattern.MatchString(code) {
+		return "", "", ErrInvalidArgument
+	}
+	err = s.db.QueryRowContext(ctx,
+		`SELECT object, action FROM permission_catalog WHERE code = $1 AND enabled = true`, code).
+		Scan(&object, &action)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("解析语义权限码失败: %w", err)
+	}
+	return object, action, nil
 }
 
 // UpdatePermissionPoint 修改功能点展示设置；object / action 永远不可改。
@@ -471,7 +497,7 @@ func (s *Store) findPermission(ctx context.Context, id int64) (*PermissionPoint,
 	var p PermissionPoint
 	err := s.db.QueryRowContext(ctx, permissionSelect+` WHERE id = $1`, id).
 		Scan(&p.ID, &p.Object, &p.Action, &p.Module, &p.Label, &p.Description,
-			&p.IsSensitive, &p.Enabled, &p.SortOrder, &p.InUse, &p.UpdatedAt)
+			&p.IsSensitive, &p.Enabled, &p.SortOrder, &p.InUse, &p.Code, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -598,6 +624,9 @@ func (s *Store) UpdateUser(ctx context.Context, tenantID, userID string, in User
 		return nil, fmt.Errorf("开启用户设置事务失败: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockTenantUserChangesTx(ctx, tx, tenantID); err != nil {
+		return nil, err
+	}
 	// 视图含聚合不可加 FOR UPDATE：先锁 users 基表行，避免与并发更新互相覆盖。
 	var lockedID string
 	if err := tx.QueryRowContext(ctx,
@@ -624,6 +653,12 @@ func (s *Store) UpdateUser(ctx context.Context, tenantID, userID string, in User
 	if err != nil {
 		return nil, fmt.Errorf("修改用户设置失败: %w", err)
 	}
+	if before.Status == user.StatusActive && containsRole(before.Roles, "admin") &&
+		in.Status != user.StatusActive {
+		if err := assertActiveAdminRemainsTx(ctx, tx, tenantID); err != nil {
+			return nil, err
+		}
+	}
 	ch.Before, ch.After = before, in
 	ch.TargetType, ch.TargetID = "user", userID
 	if err := insertAuditTx(ctx, tx, tenantID, ch); err != nil {
@@ -646,6 +681,9 @@ func (s *Store) UpdateUserWithRoles(ctx context.Context, tenantID, userID string
 		return nil, fmt.Errorf("开启用户与角色设置事务失败: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockTenantUserChangesTx(ctx, tx, tenantID); err != nil {
+		return nil, err
+	}
 	var lockedID string
 	if err := tx.QueryRowContext(ctx,
 		`SELECT id::text FROM users
@@ -676,6 +714,12 @@ func (s *Store) UpdateUserWithRoles(ctx context.Context, tenantID, userID string
 	}
 	if err := replaceUserRolesTx(ctx, tx, tenantID, userID, roles); err != nil {
 		return nil, err
+	}
+	if before.Status == user.StatusActive && containsRole(before.Roles, "admin") &&
+		(in.Status != user.StatusActive || !containsRole(roles, "admin")) {
+		if err := assertActiveAdminRemainsTx(ctx, tx, tenantID); err != nil {
+			return nil, err
+		}
 	}
 	ch.Before = before
 	ch.After = map[string]any{"settings": in, "roles": roles}
@@ -737,7 +781,11 @@ func (s *Store) SetUserRoles(ctx context.Context, tenantID, userID string, roles
 		return fmt.Errorf("开启角色批量设置事务失败: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := assertUserInTx(ctx, tx, tenantID, userID); err != nil {
+	if err := lockTenantUserChangesTx(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	active, err := lockUserAndReadActiveTx(ctx, tx, tenantID, userID)
+	if err != nil {
 		return err
 	}
 	before, err := currentUserRoles(ctx, tx, tenantID, userID)
@@ -746,6 +794,11 @@ func (s *Store) SetUserRoles(ctx context.Context, tenantID, userID string, roles
 	}
 	if err := replaceUserRolesTx(ctx, tx, tenantID, userID, roles); err != nil {
 		return err
+	}
+	if active && containsRole(before, "admin") && !containsRole(roles, "admin") {
+		if err := assertActiveAdminRemainsTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
 	}
 	ch.Before, ch.After = map[string]any{"roles": before}, map[string]any{"roles": roles}
 	ch.TargetType, ch.TargetID = "user", userID
@@ -879,18 +932,65 @@ func (s *Store) SetRolePermissions(ctx context.Context, tenantID, role string,
 	return tx.Commit()
 }
 
-func assertUserInTx(ctx context.Context, tx *sql.Tx, tenantID, userID string) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM users
-         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL)`,
-		tenantID, userID).Scan(&exists); err != nil {
-		return fmt.Errorf("校验用户失败: %w", err)
-	}
-	if !exists {
+// lockTenantUserChangesTx 串行化同一租户的用户状态与角色变更，避免两个管理员
+// 并发撤权时都基于旧快照通过“最后一个管理员”检查。
+func lockTenantUserChangesTx(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	var lockedID string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id::text FROM tenants WHERE id = $1::uuid FOR UPDATE`,
+		tenantID).Scan(&lockedID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
+	if err != nil {
+		return fmt.Errorf("锁定租户用户变更失败: %w", err)
+	}
 	return nil
+}
+
+func lockUserAndReadActiveTx(ctx context.Context, tx *sql.Tx,
+	tenantID, userID string) (bool, error) {
+	var active bool
+	err := tx.QueryRowContext(ctx,
+		`SELECT status = 'active' FROM users
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL
+         FOR UPDATE`,
+		tenantID, userID).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("锁定用户行失败: %w", err)
+	}
+	return active, nil
+}
+
+func assertActiveAdminRemainsTx(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	var count int
+	err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(DISTINCT u.id)::int
+         FROM users u
+         JOIN casbin_rule c ON c.ptype = 'g' AND c.v0 = u.id::text
+           AND c.v1 = 'admin' AND c.v2 = u.tenant_id::text
+         WHERE u.tenant_id = $1::uuid AND u.status = 'active'
+           AND u.deleted_at IS NULL`,
+		tenantID).Scan(&count)
+	if err != nil {
+		return fmt.Errorf("统计有效超级管理员失败: %w", err)
+	}
+	if count == 0 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+func containsRole(roles []string, target string) bool {
+	for _, role := range roles {
+		if role == target {
+			return true
+		}
+	}
+	return false
 }
 
 func currentUserRoles(ctx context.Context, tx *sql.Tx, tenantID, userID string) ([]string, error) {
@@ -1008,7 +1108,8 @@ func validUserInput(in UserInput) bool {
 		return false
 	}
 	switch in.Status {
-	case "active", "disabled", "locked":
+	case user.StatusActive, user.StatusPending, user.StatusFrozen, user.StatusDisabled,
+		user.StatusClosing, user.StatusClosed, user.StatusLocked:
 		return true
 	default:
 		return false

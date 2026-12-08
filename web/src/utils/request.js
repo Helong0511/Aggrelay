@@ -47,10 +47,26 @@ function genIdempotencyKey() {
   return 'ik-' + Date.now().toString(16) + '-' + Math.random().toString(16).slice(2, 10)
 }
 
+/** 读取会话令牌（sessionStorage）；兼容旧版 localStorage 残留时立即清除。 */
+function readAuthToken() {
+  try {
+    const session = sessionStorage.getItem('aggrelay_token')
+    if (session) return session
+  } catch { /* ignore */ }
+  try {
+    if (localStorage.getItem('aggrelay_token')) {
+      localStorage.removeItem('aggrelay_token')
+      localStorage.removeItem('aggrelay_user')
+      localStorage.removeItem('aggrelay_tenant')
+    }
+  } catch { /* ignore */ }
+  return ''
+}
+
 /** JWT 提前 30s 判过期，避免临界时刻发请求 */
 function isTokenExpired() {
   try {
-    const raw = localStorage.getItem('aggrelay_token')
+    const raw = readAuthToken()
     if (!raw) return true
     const parts = raw.split('.')
     if (parts.length !== 3) return true
@@ -65,7 +81,7 @@ function isTokenExpired() {
  */
 api.interceptors.request.use(config => {
   // 1. Token
-  const token = localStorage.getItem('aggrelay_token')
+  const token = readAuthToken()
   if (token) {
     if (isTokenExpired()) {
       logger.warn('auth', 'Token expired, force logout')
@@ -167,7 +183,7 @@ api.interceptors.response.use(
  * 浏览器 <a download> 不带 Authorization，必须用 fetch → blob
  */
 export async function downloadWithAuth(url, filename) {
-  const token = localStorage.getItem('aggrelay_token')
+  const token = readAuthToken()
   logger.info('download', `${url} → ${filename}`)
   const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } })
   if (!res.ok) {

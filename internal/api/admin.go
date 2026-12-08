@@ -108,6 +108,8 @@ func (h *AdminHandler) reloadPolicies(r *http.Request) {
 
 func writeAdminError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, rbac.ErrLastAdmin):
+		writeError(w, http.StatusConflict, "last_admin_required", "必须保留至少一名有效超级管理员")
 	case errors.Is(err, rbac.ErrInvalidArgument):
 		writeError(w, http.StatusBadRequest, "invalid_request", "设置参数不合法")
 	case errors.Is(err, rbac.ErrNotFound):
@@ -297,16 +299,25 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeAdminBody(w, r, &req) {
 		return
 	}
+	current, err := h.store.GetUser(r.Context(), claims.TenantID, userID)
+	if err != nil {
+		writeAdminError(w, err)
+		return
+	}
+	if req.Status != "" && req.Status != current.Status {
+		writeError(w, http.StatusBadRequest, "status_via_lifecycle_only",
+			"用户状态只能通过生命周期接口变更")
+		return
+	}
+	// 兼容未携带 status 的资料更新，同时确保底层设置存储不会改写生命周期状态。
+	req.Status = current.Status
 	// 禁止把自己停用或锁定，避免管理员误操作导致租户失去唯一管理入口。
 	if userID == claims.UserID && req.Status != "active" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "不能停用或锁定当前登录账号")
 		return
 	}
 	ch := h.change(r, claims, "admin.user.update", "user", "updated_user:"+userID, "user", userID)
-	var (
-		u   *rbac.UserSettings
-		err error
-	)
+	var u *rbac.UserSettings
 	if req.Roles == nil {
 		u, err = h.store.UpdateUser(r.Context(), claims.TenantID, userID, req.UserInput, ch)
 	} else {

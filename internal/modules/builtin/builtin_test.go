@@ -15,11 +15,11 @@ func TestBuildAllFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reg.List()) != 11 {
-		t.Fatalf("期望 11 个内置模块，实际 %d", len(reg.List()))
+	if len(reg.List()) != 14 {
+		t.Fatalf("期望 14 个内置模块，实际 %d", len(reg.List()))
 	}
-	if len(enabled) != 11 {
-		t.Fatalf("全功能应启用 11 个模块，实际 %d", len(enabled))
+	if len(enabled) != 14 {
+		t.Fatalf("全功能应启用 14 个模块，实际 %d", len(enabled))
 	}
 }
 

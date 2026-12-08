@@ -15,6 +15,8 @@ import (
 	"aggrelay/internal/audit"
 	"aggrelay/internal/auth"
 	"aggrelay/internal/httpx"
+	"aggrelay/internal/metrics"
+	"aggrelay/internal/ratelimit"
 	"aggrelay/internal/tenant"
 	"aggrelay/internal/user"
 	"aggrelay/internal/userx"
@@ -38,9 +40,11 @@ type TenantResolver interface {
 	Default(ctx context.Context) (*tenant.Tenant, error)
 }
 
-// LoginStore 抽象登录所需的用户查询。
+// LoginStore 抽象登录所需的用户查询与失败锁定状态写入。
 type LoginStore interface {
 	FindByUsername(ctx context.Context, tenantID, username string) (*user.User, error)
+	RecordLoginFailure(ctx context.Context, tenantID, userID string, maxAttempts int, lockDuration time.Duration) error
+	RecordLoginSuccess(ctx context.Context, tenantID, userID string) error
 }
 
 // MFAStateReader 判断用户是否开启了谷歌验证码；未注入时登录保持原有单步行为。
@@ -55,15 +59,17 @@ type ChallengeTicketIssuer interface {
 
 // LoginHandler 处理租户内用户名密码登录。
 type LoginHandler struct {
-	store     LoginStore
-	tenants   TenantResolver
-	issuer    TokenIssuer
-	audit     audit.Recorder
-	ttl       time.Duration
-	dummyHash string
-	now       func() time.Time
-	mfa       MFAStateReader
-	tickets   ChallengeTicketIssuer
+	store           LoginStore
+	tenants         TenantResolver
+	issuer          TokenIssuer
+	audit           audit.Recorder
+	security        audit.SecurityRecorder
+	identityLimiter ratelimit.Allowance
+	ttl             time.Duration
+	dummyHash       string
+	now             func() time.Time
+	mfa             MFAStateReader
+	tickets         ChallengeTicketIssuer
 }
 
 // WithTenantResolver 注入组织解析器，使登录可以仅凭用户名密码完成。
@@ -76,6 +82,12 @@ func (h *LoginHandler) WithTenantResolver(resolver TenantResolver) *LoginHandler
 // 该注入是可选的：未接入用户扩展存储的平台（或未运行的测试替身）保持原有单步登录。
 func (h *LoginHandler) WithMFA(reader MFAStateReader, tickets ChallengeTicketIssuer) *LoginHandler {
 	h.mfa, h.tickets = reader, tickets
+	return h
+}
+
+// WithIdentityLimiter 注入按租户+用户名的身份限流；未注入时跳过（单测兼容）。
+func (h *LoginHandler) WithIdentityLimiter(limiter ratelimit.Allowance, security audit.SecurityRecorder) *LoginHandler {
+	h.identityLimiter, h.security = limiter, security
 	return h
 }
 
@@ -165,6 +177,11 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 身份限流在查库/验密之前：存在与不存在的用户名同一桶，避免跨 IP 撞码与枚举差异。
+	if h.rejectIfIdentityLimited(w, r, tenantID, username) {
+		return
+	}
+
 	u, err := h.store.FindByUsername(r.Context(), tenantID, username)
 	if errors.Is(err, user.ErrNotFound) {
 		// 用户不存在时仍执行一次哈希校验，降低通过响应时间枚举用户的可能。
@@ -177,6 +194,10 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
 		return
 	}
+	if user.IsLocked(u) {
+		h.rejectAccount(w, r, tenantID, u.ID, "account_locked")
+		return
+	}
 
 	matched, err := auth.VerifyPassword(u.PasswordHash, req.Password)
 	if err != nil {
@@ -184,21 +205,39 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
 		return
 	}
-	if !matched || !u.Active() {
+	if !matched {
+		if err := h.store.RecordLoginFailure(r.Context(), u.TenantID, u.ID,
+			user.MaxLoginFailures, user.LockDuration); err != nil {
+			logx.WithContext(r.Context()).Errorf("记录登录失败次数失败: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+			return
+		}
 		h.reject(w, r, tenantID)
+		return
+	}
+	if !u.Active() {
+		h.rejectAccountStatus(w, r, u)
 		return
 	}
 
 	// 密码校验与令牌签发之间用户状态可能被管理员修改。签发前重新读取主库事实，
 	// 并使用最新用户标识与 MFA 状态决定后续路径，避免 TOCTOU 绕过停用或二步验证。
 	fresh, err := h.store.FindByUsername(r.Context(), tenantID, username)
-	if errors.Is(err, user.ErrNotFound) || (err == nil && (fresh == nil || !fresh.Active())) {
+	if errors.Is(err, user.ErrNotFound) || (err == nil && fresh == nil) {
 		h.reject(w, r, tenantID)
 		return
 	}
 	if err != nil {
 		logx.WithContext(r.Context()).Errorf("签发前复核用户失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+	if user.IsLocked(fresh) {
+		h.rejectAccount(w, r, tenantID, fresh.ID, "account_locked")
+		return
+	}
+	if !fresh.Active() {
+		h.rejectAccountStatus(w, r, fresh)
 		return
 	}
 	u = fresh
@@ -213,6 +252,11 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if enabled {
+			if err := h.store.RecordLoginSuccess(r.Context(), u.TenantID, u.ID); err != nil {
+				logx.WithContext(r.Context()).Errorf("清除登录失败状态失败: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+				return
+			}
 			ticket, err := h.tickets.Issue(u.TenantID, u.ID, u.Username)
 			if err != nil {
 				logx.WithContext(r.Context()).Errorf("签发登录挑战票据失败: %v", err)
@@ -232,6 +276,11 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err := h.store.RecordLoginSuccess(r.Context(), u.TenantID, u.ID); err != nil {
+		logx.WithContext(r.Context()).Errorf("记录登录成功失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
 	token, err := h.issueToken(u)
 	if err != nil {
 		logx.WithContext(r.Context()).Errorf("登录签发令牌失败: %v", err)
@@ -304,10 +353,115 @@ func (h *LoginHandler) issueToken(u *user.User) (string, error) {
 	return h.issuer.Issue(u.TenantID, u.ID, h.now())
 }
 
+// rejectIfIdentityLimited 按租户+用户名消耗令牌；超限返回与 IP 限流一致的 429。
+// 返回 true 表示已写入响应，调用方应立即返回。
+func (h *LoginHandler) rejectIfIdentityLimited(w http.ResponseWriter, r *http.Request,
+	tenantID, username string) bool {
+	return rejectIfIdentityLimited(w, r, h.identityLimiter, h.security, tenantID, username)
+}
+
+// rejectIfIdentityLimited 是登录与 MFA 共用的身份限流判定。
+func rejectIfIdentityLimited(w http.ResponseWriter, r *http.Request, limiter ratelimit.Allowance,
+	security audit.SecurityRecorder, tenantID, username string) bool {
+	if limiter == nil {
+		return false
+	}
+	allowed, err := limiter.AllowContext(r.Context(), ratelimit.IdentityKey(tenantID, username))
+	if err != nil {
+		logx.WithContext(r.Context()).Errorf("登录身份限流判定失败: %v", err)
+		metrics.RateLimitUnavailable()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":"rate_limiter_unavailable","message":"限流服务暂不可用"}` + "\n"))
+		return true
+	}
+	if allowed {
+		return false
+	}
+	metrics.RateLimitRejected()
+	recordIdentityRateLimited(r, security, tenantID, username)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Retry-After", "1")
+	writeError(w, http.StatusTooManyRequests, "too_many_requests", "请求过于频繁，请稍后重试")
+	return true
+}
+
+func recordIdentityRateLimited(r *http.Request, security audit.SecurityRecorder, tenantID, username string) {
+	if security == nil {
+		return
+	}
+	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	defer cancel()
+	truncated := username
+	if len(truncated) > 32 {
+		truncated = truncated[:32]
+	}
+	event := audit.SecurityEvent{
+		EventType: audit.EventRateLimit,
+		TenantID:  tenantID,
+		Method:    r.Method,
+		Route:     r.URL.Path,
+		Reason:    "login_identity_rate_limited:" + truncated,
+		ClientIP:  httpx.RemoteIP(r),
+		UserAgent: r.UserAgent(),
+		RequestID: httpx.RequestIDFromContext(r.Context()),
+	}
+	if err := security.RecordSecurity(ctx, event); err != nil {
+		logx.WithContext(r.Context()).Errorf("写入身份限流安全事件失败: %v", err)
+	}
+}
+
 func (h *LoginHandler) reject(w http.ResponseWriter, r *http.Request, tenantID string) {
+	h.rejectWithReason(w, r, tenantID, "", "invalid_credentials")
+}
+
+func (h *LoginHandler) rejectWithReason(w http.ResponseWriter, r *http.Request,
+	tenantID, userID, reason string) {
 	logx.WithContext(r.Context()).Info("登录失败: 凭据无效或用户不可用")
-	h.record(r, tenantID, "", audit.ResultFailure, "invalid_credentials")
+	h.record(r, tenantID, userID, audit.ResultFailure, reason)
 	writeError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误")
+}
+
+func (h *LoginHandler) rejectAccountStatus(w http.ResponseWriter, r *http.Request, u *user.User) {
+	switch u.Status {
+	case "frozen":
+		h.rejectAccount(w, r, u.TenantID, u.ID, "account_frozen")
+	case "disabled":
+		h.rejectAccount(w, r, u.TenantID, u.ID, "account_disabled")
+	case "closing":
+		h.rejectAccount(w, r, u.TenantID, u.ID, "account_closing")
+	case "closed":
+		h.rejectAccount(w, r, u.TenantID, u.ID, "account_closed")
+	case "pending":
+		h.rejectAccount(w, r, u.TenantID, u.ID, "account_pending")
+	case "locked":
+		h.rejectAccount(w, r, u.TenantID, u.ID, "account_locked")
+	default:
+		// 未知状态按不可用处理，但不向外暴露内部状态值。
+		h.reject(w, r, u.TenantID)
+	}
+}
+
+func (h *LoginHandler) rejectAccount(w http.ResponseWriter, r *http.Request,
+	tenantID, userID, code string) {
+	messages := map[string]string{
+		"account_frozen":   "账户已被冻结，暂时无法登录，请联系平台客服。",
+		"account_disabled": "账户已被管理员禁用，如有疑问请联系客服。",
+		"account_closing":  "账户正在注销处理中，暂时无法登录。",
+		"account_closed":   "该账户已注销，无法继续登录。",
+		"account_pending":  "账户尚未激活，请完成激活后登录。",
+		"account_locked":   "登录失败次数过多，账户已暂时锁定，请稍后重试或联系客服。",
+	}
+	message, ok := messages[code]
+	if !ok {
+		h.reject(w, r, tenantID)
+		return
+	}
+	logx.WithContext(r.Context()).Info("登录失败: 账户状态不允许登录")
+	h.record(r, tenantID, userID, audit.ResultFailure, code)
+	writeError(w, http.StatusForbidden, code, message)
 }
 
 // record 同步写审计；失败只记运行日志，不影响登录响应。

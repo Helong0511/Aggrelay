@@ -104,9 +104,12 @@ func TestScanUserParsesRolesJSON(t *testing.T) {
 func TestSetUserRolesCommitsAtomically(t *testing.T) {
 	store, mock := newMockStore(t)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM users").
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WithArgs(testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
+	mock.ExpectQuery("SELECT status = 'active' FROM users").
 		WithArgs(testTenant, testUser).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+		WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(true))
 	mock.ExpectQuery("SELECT v1 FROM casbin_rule").
 		WithArgs(testUser, testTenant).
 		WillReturnRows(sqlmock.NewRows([]string{"v1"}).AddRow("viewer"))
@@ -137,8 +140,10 @@ func TestSetUserRolesCommitsAtomically(t *testing.T) {
 func TestSetUserRolesRollsBackOnAuditFailure(t *testing.T) {
 	store, mock := newMockStore(t)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM users").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
+	mock.ExpectQuery("SELECT status = 'active' FROM users").
+		WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(true))
 	mock.ExpectQuery("SELECT v1 FROM casbin_rule").
 		WillReturnRows(sqlmock.NewRows([]string{"v1"}))
 	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
@@ -157,6 +162,36 @@ func TestSetUserRolesRollsBackOnAuditFailure(t *testing.T) {
 	}
 }
 
+func TestSetUserRolesRejectsRemovingLastAdmin(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WithArgs(testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
+	mock.ExpectQuery("SELECT status = 'active' FROM users").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(true))
+	mock.ExpectQuery("SELECT v1 FROM casbin_rule").
+		WithArgs(testUser, testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"v1"}).AddRow("admin"))
+	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
+		WithArgs(testUser, testTenant).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT COUNT\\(DISTINCT u.id\\)::int").
+		WithArgs(testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectRollback()
+
+	err := store.SetUserRoles(context.Background(), testTenant, testUser, []string{},
+		Change{ActorTenant: testTenant})
+	if !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("撤掉最后一个超级管理员应返回 ErrLastAdmin，实际 %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("最后管理员保护未按预期回滚: %v", err)
+	}
+}
+
 func userSettingsRows(roles string) *sqlmock.Rows {
 	return sqlmock.NewRows([]string{
 		"user_id", "tenant_id", "username", "display_name", "email", "phone",
@@ -167,9 +202,39 @@ func userSettingsRows(roles string) *sqlmock.Rows {
 		"active", false, 0, roles, nil, nil, testTime, testTime)
 }
 
+func TestUpdateUserRejectsDisablingLastAdmin(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
+	mock.ExpectQuery("SELECT id::text FROM users").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
+	mock.ExpectQuery("SELECT user_id, tenant_id, username").
+		WillReturnRows(userSettingsRows(`["admin"]`))
+	mock.ExpectExec("UPDATE users SET display_name").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT COUNT\\(DISTINCT u.id\\)::int").
+		WithArgs(testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectRollback()
+
+	in := UserInput{DisplayName: "Alice", Locale: "zh-CN", Timezone: "UTC", Status: "disabled"}
+	_, err := store.UpdateUser(context.Background(), testTenant, testUser, in,
+		Change{ActorTenant: testTenant})
+	if !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("停用最后一个超级管理员应返回 ErrLastAdmin，实际 %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("最后管理员保护未按预期回滚: %v", err)
+	}
+}
+
 func TestUpdateUserWithRolesCommitsAtomically(t *testing.T) {
 	store, mock := newMockStore(t)
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WithArgs(testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
 	mock.ExpectQuery("SELECT id::text FROM users").
 		WithArgs(testTenant, testUser).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
@@ -209,9 +274,43 @@ func TestUpdateUserWithRolesCommitsAtomically(t *testing.T) {
 	}
 }
 
+func TestUpdateUserWithRolesRejectsRemovingLastAdmin(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
+	mock.ExpectQuery("SELECT id::text FROM users").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
+	mock.ExpectQuery("SELECT user_id, tenant_id, username").
+		WillReturnRows(userSettingsRows(`["admin"]`))
+	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM roles").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectExec("UPDATE users SET display_name").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO casbin_rule").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT COUNT\\(DISTINCT u.id\\)::int").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectRollback()
+
+	in := UserInput{DisplayName: "Alice", Locale: "zh-CN", Timezone: "UTC", Status: "active"}
+	_, err := store.UpdateUserWithRoles(context.Background(), testTenant, testUser, in,
+		[]string{"viewer"}, Change{ActorTenant: testTenant})
+	if !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("一体更新撤掉最后一个超级管理员应返回 ErrLastAdmin，实际 %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("最后管理员保护未按预期回滚: %v", err)
+	}
+}
+
 func TestUpdateUserWithRolesRollsBackTogether(t *testing.T) {
 	store, mock := newMockStore(t)
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM tenants").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testTenant))
 	mock.ExpectQuery("SELECT id::text FROM users").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
 	mock.ExpectQuery("SELECT user_id, tenant_id, username").

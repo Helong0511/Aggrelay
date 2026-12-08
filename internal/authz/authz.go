@@ -32,7 +32,14 @@ var (
 	ErrEmptyRole = errors.New("角色标识不能为空")
 	// ErrEmptyPermission 表示权限对象或动作为空。
 	ErrEmptyPermission = errors.New("权限对象与动作不能为空")
+	// ErrUnknownPermissionCode 表示语义权限码无法解析。
+	ErrUnknownPermissionCode = errors.New("未知语义权限码")
 )
+
+// PermissionCodeResolver 将语义码解析为 Casbin 使用的 path+method。
+type PermissionCodeResolver interface {
+	ResolvePermissionCode(ctx context.Context, code string) (object, action string, err error)
+}
 
 // Enforcer 以租户 domain 隔离角色和策略，未匹配任何策略时默认拒绝。
 type Enforcer struct {
@@ -41,6 +48,7 @@ type Enforcer struct {
 	adapter      persist.Adapter
 	version      *PolicyVersion
 	localVersion int64
+	codeResolver PermissionCodeResolver
 }
 
 // New 使用内置模型构造纯内存授权器，初始没有任何策略，写操作不持久化。
@@ -69,6 +77,12 @@ func NewWithAdapter(adapter persist.Adapter) (*Enforcer, error) {
 		enforcer.version = provider.PolicyVersion()
 	}
 	return enforcer, nil
+}
+
+// WithCodeResolver 启用语义码双轨：Authorize 在收到 code 形态对象时先解析为 path+method。
+func (a *Enforcer) WithCodeResolver(r PermissionCodeResolver) *Enforcer {
+	a.codeResolver = r
+	return a
 }
 
 // GrantRole 在指定租户内为用户绑定角色，角色不能跨租户复用。
@@ -142,11 +156,22 @@ func (a *Enforcer) RevokePermission(tenantID, role, obj, act string) error {
 }
 
 // Authorize 判断用户在指定租户内是否可对 obj 执行 act。默认拒绝。
-func (a *Enforcer) Authorize(_ context.Context, tenantID, userID, obj, act string) (bool, error) {
+// 若 obj 为语义码形态（含冒号且不以 / 开头）且已配置 CodeResolver，则先解析为 path+method；
+// 解析后的 action 覆盖入参 act（语义码自带动作）。
+func (a *Enforcer) Authorize(ctx context.Context, tenantID, userID, obj, act string) (bool, error) {
 	if err := validateTenantUser(tenantID, userID); err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(obj) == "" || strings.TrimSpace(act) == "" {
+	obj = strings.TrimSpace(obj)
+	act = strings.TrimSpace(act)
+	if looksLikeSemanticCode(obj) && a.codeResolver != nil {
+		resolvedObj, resolvedAct, err := a.codeResolver.ResolvePermissionCode(ctx, obj)
+		if err != nil {
+			return false, fmt.Errorf("%w: %v", ErrUnknownPermissionCode, err)
+		}
+		obj, act = resolvedObj, resolvedAct
+	}
+	if obj == "" || act == "" {
 		return false, ErrEmptyPermission
 	}
 	a.mu.RLock()
@@ -156,6 +181,10 @@ func (a *Enforcer) Authorize(_ context.Context, tenantID, userID, obj, act strin
 		return false, fmt.Errorf("授权判定失败: %w", err)
 	}
 	return allowed, nil
+}
+
+func looksLikeSemanticCode(obj string) bool {
+	return obj != "" && !strings.HasPrefix(obj, "/") && strings.Contains(obj, ":")
 }
 
 // RoleBinding 是租户内的一条用户角色绑定。

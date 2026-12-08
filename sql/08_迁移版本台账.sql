@@ -1,14 +1,6 @@
 -- ============================================================================
 -- Aggrelay 全量基线：迁移版本台账（由迁移文件 SHA-256 自动生成，禁止手工修改）
 -- 目标 PostgreSQL 16 / UTF-8。
---
--- 为什么必须回填：aggrelay-migrate 以 schema_migrations.version + checksum 判断迁移是否已应用。
---   若用本全量基线建库却不回填台账，后续执行 aggrelay-migrate 会重放 0001~0024；
---   虽然全部语句幂等，但会因「同一版本重复执行」掩盖真实升级路径。
---   回填的 checksum 必须与 deploy/migrations/*.sql 完全一致，G17 门禁会实时比对。
---
--- 注意：schema_migrations 表由 internal/migrate/migrate.go 的 createTableSQL 建立，
---       本基线在 02_创建表结构.sql 中以完全相同的定义创建，避免产生第二套结构。
 -- ============================================================================
 
 BEGIN;
@@ -37,9 +29,12 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0022_user_security_epoch', 'c9e3d625fedb830ee28bd6c7949ddb0d27b211485711fba94ea4463fed06b7a2'),
     ('0023_platform_module_catalog', '512d74fc4e13d65c6a930ce42aea3de5a622fca40515eef12ce8390d39413788'),
     ('0024_role_model_super_admin', '25a9c46413509209dfbf78b8f718f56e70000db229a3c94310b95de153fddfbc'),
-    ('0025_fix_customer_role', 'ff3f99f8fd5bc1e9c75a389366351814ea99d017b2d069048c98d02e9aebcb0b')
-ON CONFLICT (version) DO UPDATE
-SET checksum = EXCLUDED.checksum
-WHERE schema_migrations.checksum <> EXCLUDED.checksum;
+    ('0025_fix_customer_role', 'ff3f99f8fd5bc1e9c75a389366351814ea99d017b2d069048c98d02e9aebcb0b'),
+    ('0026_v2_core_settings_scheduler_api', '87ea8b3ddf569ef183b65278f26108de90ecdae326e0bae0325394bde2ca086c'),
+    ('0027_user_lifecycle', '2a9101b7e3a08592aca626c3c451efc1f09f134160d1ccfeedea08357c4b5a99'),
+    ('0028_userlife_unfreeze_job', '404905b8cb05e4d6ab324ecb60ce55deb9d72798ce10ab25d0c75720e06cc9fd'),
+    ('0029_permission_code_view_and_module_contrib', '67c298caa13ae588c6a5070b19b170f27e8cf29dd0c785e5bb6324e311a5b2aa'),
+    ('0030_openapi_key_owner', 'e5b7d6901947e57ec9fed5420ed955e0be4ea13e833ea6e6fdd40bd74e07a06a')
+ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

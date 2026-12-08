@@ -12,8 +12,11 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// LoginKeyPrefix 是登录限流键的固定前缀，包含业务与版本，避免与其他键冲突。
+// LoginKeyPrefix 是登录 IP 限流键的固定前缀，包含业务与版本，避免与其他键冲突。
 const LoginKeyPrefix = "aggrelay:ratelimit:login:v1:"
+
+// LoginIdentityKeyPrefix 是登录身份（租户+用户名）限流键前缀，用于跨 IP 撞码防护。
+const LoginIdentityKeyPrefix = "aggrelay:ratelimit:login-id:v1:"
 
 // degradedLogInterval 限制 Redis 故障日志频率，避免故障期间刷屏。
 const degradedLogInterval = 30 * time.Second

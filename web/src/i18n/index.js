@@ -109,9 +109,15 @@ const messages = {
     groupWorkspace: '工作台',
     groupBusiness: '业务中心',
     groupAccess: '访问与权限',
+    groupSystem: '系统管理',
+    groupExtension: '扩展能力',
     groupPlatform: '平台中心',
     platform: '平台',
     platformModules: '模块目录',
+    systemSettings: '系统设置',
+    scheduledTasks: '定时任务',
+    openApi: '开放 API',
+    system: '系统',
     commandPalette: '命令面板',
     forbidden: '无权访问',
     registrationReview: '注册审核',
@@ -120,7 +126,8 @@ const messages = {
     userExtensions: '用户扩展',
     userMfa: '谷歌验证码',
     userSecurity: '安全凭据',
-    externalIdentity: '其它平台授权'
+    externalIdentity: '其它平台授权',
+    userLifecycle: '账户生命周期'
   },
   'en': {
     dir: 'ltr',
@@ -187,9 +194,15 @@ const messages = {
     groupWorkspace: 'Workspace',
     groupBusiness: 'Business',
     groupAccess: 'Access control',
+    groupSystem: 'System',
+    groupExtension: 'Extensions',
     groupPlatform: 'Platform',
     platform: 'Platform',
     platformModules: 'Modules',
+    systemSettings: 'System settings',
+    scheduledTasks: 'Scheduled tasks',
+    openApi: 'Open API',
+    system: 'System',
     commandPalette: 'Command palette',
     forbidden: 'Forbidden',
     registrationReview: 'Registration review',
@@ -197,7 +210,8 @@ const messages = {
     userExtensions: 'User extensions',
     userMfa: 'Authenticator (TOTP)',
     userSecurity: 'Security credentials',
-    externalIdentity: 'External sign-in'
+    externalIdentity: 'External sign-in',
+    userLifecycle: 'Account lifecycle'
   }
 }
 

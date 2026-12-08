@@ -65,14 +65,24 @@ CREATE TABLE IF NOT EXISTS users (
     must_change_password BOOLEAN NOT NULL DEFAULT false,
     failed_login_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until TIMESTAMPTZ,
-    -- 安全纪元从 1 起；禁用、改密、强制重置 MFA 时递增，使旧 JWT 立即失效。
+    -- 安全纪元从 1 起；禁用、改密、强制重置 MFA、生命周期收紧时递增，使旧 JWT 立即失效。
     security_epoch BIGINT NOT NULL DEFAULT 1,
     -- 阶段 9：主体类型与扩展属性
     subject_type TEXT NOT NULL DEFAULT 'platform',
     parent_user_id UUID,
     external_ref TEXT NOT NULL DEFAULT '',
     profile JSONB NOT NULL DEFAULT '{}'::jsonb,
-    CONSTRAINT users_status_check CHECK (status IN ('active', 'disabled', 'locked'))
+    -- 0027：生命周期元数据（不覆盖 status；locked_until 仍是临时登录锁）
+    status_reason TEXT NOT NULL DEFAULT '',
+    status_remark TEXT NOT NULL DEFAULT '',
+    status_until TIMESTAMPTZ,
+    status_changed_at TIMESTAMPTZ,
+    status_changed_by UUID,
+    close_requested_at TIMESTAMPTZ,
+    close_requested_by UUID,
+    CONSTRAINT users_status_check CHECK (status IN (
+        'active', 'pending', 'frozen', 'disabled', 'closing', 'closed', 'locked'
+    ))
 );
 
 -- ----------------------------------------------------------------------------
@@ -418,6 +428,7 @@ CREATE TABLE IF NOT EXISTS permission_catalog (
     is_sensitive BOOLEAN NOT NULL DEFAULT false,
     enabled BOOLEAN NOT NULL DEFAULT true,
     sort_order INTEGER NOT NULL DEFAULT 100,
+    code TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT permission_catalog_object_check
@@ -428,6 +439,8 @@ CREATE TABLE IF NOT EXISTS permission_catalog (
     CONSTRAINT permission_catalog_label_check CHECK (octet_length(label) <= 128),
     CONSTRAINT permission_catalog_description_check CHECK (octet_length(description) <= 500),
     CONSTRAINT permission_catalog_sort_check CHECK (sort_order BETWEEN 0 AND 100000),
+    CONSTRAINT permission_catalog_code_check
+        CHECK (code = '' OR code ~ '^[a-z][a-z0-9_.:-]{1,127}$'),
     CONSTRAINT permission_catalog_unique UNIQUE (object, action)
 );
 
@@ -585,6 +598,157 @@ CREATE TABLE IF NOT EXISTS platform_release_items (
 );
 
 -- ----------------------------------------------------------------------------
+-- V2.0：系统设置 / 定时任务 / 开放 API（0026）
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS system_settings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    setting_key TEXT NOT NULL,
+    setting_value TEXT NOT NULL DEFAULT '',
+    value_type TEXT NOT NULL DEFAULT 'string',
+    description TEXT NOT NULL DEFAULT '',
+    is_public BOOLEAN NOT NULL DEFAULT false,
+    updated_by UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT system_settings_key_check CHECK (setting_key ~ '^[a-z][a-z0-9_.]{1,63}$'),
+    CONSTRAINT system_settings_type_check CHECK (value_type IN ('string', 'number', 'boolean', 'json')),
+    CONSTRAINT system_settings_value_len CHECK (octet_length(setting_value) <= 8192),
+    CONSTRAINT system_settings_desc_len CHECK (octet_length(description) <= 500),
+    CONSTRAINT system_settings_tenant_key_uniq UNIQUE (tenant_id, setting_key)
+);
+
+CREATE TABLE IF NOT EXISTS scheduler_jobs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID,
+    module_code TEXT NOT NULL DEFAULT 'system.scheduler',
+    job_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    cron_expr TEXT NOT NULL,
+    handler_key TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    timeout_seconds INTEGER NOT NULL DEFAULT 60,
+    max_retries INTEGER NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT scheduler_jobs_key_check CHECK (job_key ~ '^[a-z][a-z0-9_.-]{1,63}$'),
+    CONSTRAINT scheduler_jobs_handler_check CHECK (handler_key ~ '^[a-z][a-z0-9_.-]{1,63}$'),
+    CONSTRAINT scheduler_jobs_name_len CHECK (octet_length(name) BETWEEN 1 AND 128),
+    CONSTRAINT scheduler_jobs_cron_len CHECK (octet_length(cron_expr) BETWEEN 1 AND 128),
+    CONSTRAINT scheduler_jobs_timeout_check CHECK (timeout_seconds BETWEEN 1 AND 86400),
+    CONSTRAINT scheduler_jobs_retries_check CHECK (max_retries BETWEEN 0 AND 20),
+    CONSTRAINT scheduler_jobs_desc_len CHECK (octet_length(description) <= 500),
+    CONSTRAINT scheduler_jobs_key_uniq UNIQUE (job_key)
+);
+
+CREATE TABLE IF NOT EXISTS scheduler_job_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    job_id UUID NOT NULL REFERENCES scheduler_jobs(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'running',
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at TIMESTAMPTZ,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    node_id TEXT NOT NULL DEFAULT '',
+    error_message TEXT NOT NULL DEFAULT '',
+    CONSTRAINT scheduler_job_runs_status_check
+        CHECK (status IN ('running', 'success', 'failed', 'timeout', 'canceled')),
+    CONSTRAINT scheduler_job_runs_attempt_check CHECK (attempt BETWEEN 1 AND 100),
+    CONSTRAINT scheduler_job_runs_error_len CHECK (octet_length(error_message) <= 4000)
+);
+
+CREATE TABLE IF NOT EXISTS api_endpoints (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    endpoint_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT 'POST',
+    auth_type TEXT NOT NULL DEFAULT 'api_key',
+    handler_key TEXT NOT NULL,
+    rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+    enabled BOOLEAN NOT NULL DEFAULT false,
+    expires_at TIMESTAMPTZ,
+    ip_allowlist TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT api_endpoints_key_check CHECK (endpoint_key ~ '^[a-z][a-z0-9_-]{1,63}$'),
+    CONSTRAINT api_endpoints_method_check CHECK (method IN ('GET', 'POST', 'PUT', 'DELETE')),
+    CONSTRAINT api_endpoints_auth_check CHECK (auth_type IN ('api_key', 'hmac', 'none')),
+    CONSTRAINT api_endpoints_handler_check CHECK (handler_key ~ '^[a-z][a-z0-9_.-]{1,63}$'),
+    CONSTRAINT api_endpoints_name_len CHECK (octet_length(name) BETWEEN 1 AND 128),
+    CONSTRAINT api_endpoints_rate_check CHECK (rate_limit_per_minute BETWEEN 1 AND 100000),
+    CONSTRAINT api_endpoints_desc_len CHECK (octet_length(description) <= 500),
+    CONSTRAINT api_endpoints_tenant_key_uniq UNIQUE (tenant_id, endpoint_key)
+);
+
+CREATE TABLE IF NOT EXISTS api_endpoint_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    endpoint_id UUID NOT NULL REFERENCES api_endpoints(id) ON DELETE CASCADE,
+    key_id TEXT NOT NULL,
+    secret_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    expires_at TIMESTAMPTZ,
+    owner_user_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    CONSTRAINT api_endpoint_keys_key_id_check CHECK (octet_length(key_id) BETWEEN 8 AND 64),
+    CONSTRAINT api_endpoint_keys_status_check CHECK (status IN ('active', 'revoked')),
+    CONSTRAINT api_endpoint_keys_uniq UNIQUE (key_id)
+);
+
+CREATE TABLE IF NOT EXISTS api_endpoint_request_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    endpoint_id UUID NOT NULL,
+    request_id TEXT NOT NULL DEFAULT '',
+    client_ip INET,
+    status_code INTEGER NOT NULL DEFAULT 0,
+    result TEXT NOT NULL DEFAULT 'accepted',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT api_endpoint_logs_result_check
+        CHECK (result IN ('accepted', 'rejected', 'error')),
+    CONSTRAINT api_endpoint_logs_reason_len CHECK (octet_length(reason) <= 500)
+);
+
+-- ----------------------------------------------------------------------------
+-- 0027：用户生命周期状态变更流水（追加写，禁止 UPDATE/DELETE）
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_status_logs (
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    from_status TEXT NOT NULL,
+    to_status TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    operator_id UUID,
+    operator_username TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    client_ip INET,
+    request_id TEXT NOT NULL DEFAULT '',
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT user_status_logs_from_check
+        CHECK (from_status IN ('active', 'pending', 'frozen', 'disabled', 'closing', 'closed', 'locked')),
+    CONSTRAINT user_status_logs_to_check
+        CHECK (to_status IN ('active', 'pending', 'frozen', 'disabled', 'closing', 'closed', 'locked')),
+    CONSTRAINT user_status_logs_operation_check
+        CHECK (operation IN (
+            'freeze', 'unfreeze', 'disable', 'restore', 'lock',
+            'close_request', 'close_cancel', 'close_confirm', 'restore_closed'
+        )),
+    CONSTRAINT user_status_logs_reason_len CHECK (octet_length(reason) <= 500),
+    CONSTRAINT user_status_logs_remark_len CHECK (octet_length(remark) <= 2000),
+    CONSTRAINT user_status_logs_operator_len CHECK (octet_length(operator_username) <= 128),
+    CONSTRAINT user_status_logs_request_len CHECK (octet_length(request_id) <= 128),
+    CONSTRAINT user_status_logs_metadata_check
+        CHECK (jsonb_typeof(metadata) = 'object' AND octet_length(metadata::text) <= 65536)
+);
+
+-- ----------------------------------------------------------------------------
 -- 表与字段中文注释（详细）：DBA 可用 \d+ 表名 直接查看
 -- ----------------------------------------------------------------------------
 COMMENT ON TABLE schema_migrations IS '迁移版本台账：记录已应用的 deploy/migrations 版本号与文件 SHA-256，供 aggrelay-migrate 跳过已执行脚本';
@@ -605,7 +769,15 @@ COMMENT ON COLUMN users.id IS '用户主键 UUID';
 COMMENT ON COLUMN users.tenant_id IS '所属租户 UUID（应用层强制过滤，本基线不建到 tenants 的外键）';
 COMMENT ON COLUMN users.username IS '登录用户名；同租户在未删除范围内唯一';
 COMMENT ON COLUMN users.password_hash IS 'Argon2id 密码哈希；任何视图/接口/审计不得暴露';
-COMMENT ON COLUMN users.status IS '账号状态：active/disabled/locked';
+COMMENT ON COLUMN users.status IS '账号生命周期：active/pending/frozen/disabled/closing/closed/locked';
+COMMENT ON COLUMN users.status_reason IS '当前状态原因（对外可脱敏）';
+COMMENT ON COLUMN users.status_remark IS '当前状态内部备注';
+COMMENT ON COLUMN users.status_until IS '冻结等状态的到期时间；不同于 locked_until';
+COMMENT ON COLUMN users.status_changed_at IS '最近一次生命周期变更时间';
+COMMENT ON COLUMN users.status_changed_by IS '最近一次生命周期变更操作人';
+COMMENT ON COLUMN users.close_requested_at IS '进入注销中的时间';
+COMMENT ON COLUMN users.close_requested_by IS '提交注销的操作人';
+COMMENT ON TABLE user_status_logs IS '用户生命周期状态变更流水；禁止业务侧修改或删除';
 COMMENT ON COLUMN users.created_at IS '创建时间（UTC）';
 COMMENT ON COLUMN users.updated_at IS '最后更新时间（UTC）';
 COMMENT ON COLUMN users.deleted_at IS '软删除时间；非空表示逻辑删除';

@@ -11,6 +11,16 @@ import (
 	"aggrelay/internal/audit"
 )
 
+func TestIdentityKeyJoinsTenantAndUsername(t *testing.T) {
+	got := IdentityKey("tenant-a", "alice")
+	if got != "tenant-a:alice" {
+		t.Fatalf("IdentityKey 应为 tenant:username，实际 %q", got)
+	}
+	if IdentityKey(" t ", " a ") != "t:a" {
+		t.Fatal("IdentityKey 应裁剪空白")
+	}
+}
+
 type stubSecurityRecorder struct {
 	events []audit.SecurityEvent
 	err    error

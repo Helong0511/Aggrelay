@@ -42,6 +42,27 @@ $$;
 COMMENT ON FUNCTION aggrelay_set_updated_at() IS
     '统一 BEFORE UPDATE 事件：把 NEW.updated_at 置为数据库当前 UTC 时间';
 
+-- 0027：拒绝篡改用户状态流水（不计入 updated_at 的 12 个表清单）
+CREATE OR REPLACE FUNCTION aggrelay_reject_user_status_log_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'user_status_logs 禁止修改或删除';
+END;
+$$;
+
+COMMENT ON FUNCTION aggrelay_reject_user_status_log_mutation() IS
+    'user_status_logs 追加写保护：拒绝 UPDATE/DELETE';
+
+DROP TRIGGER IF EXISTS trg_user_status_logs_no_update ON user_status_logs;
+CREATE TRIGGER trg_user_status_logs_no_update
+    BEFORE UPDATE ON user_status_logs
+    FOR EACH ROW EXECUTE FUNCTION aggrelay_reject_user_status_log_mutation();
+
+DROP TRIGGER IF EXISTS trg_user_status_logs_no_delete ON user_status_logs;
+CREATE TRIGGER trg_user_status_logs_no_delete
+    BEFORE DELETE ON user_status_logs
+    FOR EACH ROW EXECUTE FUNCTION aggrelay_reject_user_status_log_mutation();
+
 -- ----------------------------------------------------------------------------
 -- 2. 12 个 DML 事件（BEFORE UPDATE / FOR EACH ROW）
 --    覆盖所有带 updated_at 列的表；无 updated_at 的表（如 files、audit_logs、

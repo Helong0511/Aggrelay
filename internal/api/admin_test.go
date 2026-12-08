@@ -22,6 +22,7 @@ type fakeAdminStore struct {
 	lastRoles    []string
 	lastPolicies []rbac.PolicyInput
 	lastRole     string
+	userStatus   string
 }
 
 func (f *fakeAdminStore) ListRoles(context.Context, string) ([]rbac.Role, error) {
@@ -44,7 +45,11 @@ func (f *fakeAdminStore) UpdatePermissionPoint(context.Context, int64, rbac.Perm
 	return &rbac.PermissionPoint{}, nil
 }
 func (f *fakeAdminStore) GetUser(context.Context, string, string) (*rbac.UserSettings, error) {
-	return &rbac.UserSettings{}, nil
+	status := f.userStatus
+	if status == "" {
+		status = "active"
+	}
+	return &rbac.UserSettings{Status: status}, nil
 }
 func (f *fakeAdminStore) UpdateUser(context.Context, string, string, rbac.UserInput, rbac.Change) (*rbac.UserSettings, error) {
 	return &rbac.UserSettings{}, nil
@@ -92,6 +97,14 @@ func TestAdminRequiresAuthentication(t *testing.T) {
 	}
 }
 
+func TestWriteAdminErrorMapsLastAdminConflict(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeAdminError(w, rbac.ErrLastAdmin)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "last_admin_required") {
+		t.Fatalf("最后管理员错误应映射为 409，实际 %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestAdminValidationMatrix(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -110,7 +123,7 @@ func TestAdminValidationMatrix(t *testing.T) {
 			vars: map[string]string{"id": "not-a-uuid"}, wantCode: http.StatusBadRequest,
 		},
 		{
-			name: "禁止停用当前登录账号", store: &fakeAdminStore{},
+			name: "状态必须走生命周期接口", store: &fakeAdminStore{},
 			handler: func(h *AdminHandler) http.HandlerFunc { return h.UpdateUser },
 			method:  http.MethodPut, path: "/api/v1/users/" + testAdminID,
 			body: `{"display_name":"x","email":"","phone":"","locale":"zh-CN","timezone":"UTC","notes":"","status":"disabled"}`,
@@ -159,6 +172,18 @@ func TestAdminValidationMatrix(t *testing.T) {
 				t.Fatalf("期望 %d, got=%d body=%s", tc.wantCode, w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestAdminUpdateUserRejectsLifecycleStatusChangeCode(t *testing.T) {
+	h := newAdminHandler(t, &fakeAdminStore{userStatus: "active"})
+	w := httptest.NewRecorder()
+	withAuth(h.UpdateUser)(w, adminRequest(http.MethodPut,
+		"/api/v1/users/"+testTargetUserID,
+		`{"display_name":"x","email":"","phone":"","locale":"zh-CN","timezone":"UTC","notes":"","status":"frozen"}`,
+		map[string]string{"id": testTargetUserID}))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "status_via_lifecycle_only") {
+		t.Fatalf("跨生命周期改状态应返回专用错误码，实际 %d: %s", w.Code, w.Body.String())
 	}
 }
 

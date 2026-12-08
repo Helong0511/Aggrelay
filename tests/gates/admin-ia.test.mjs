@@ -10,7 +10,8 @@ import { readFile, readdir, access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  NAV_GROUPS, NAV_ITEMS, navigationGroups, findNavItem, isNavVisible
+  NAV_GROUPS, NAV_ITEMS, navigationGroups, findNavItem, isNavVisible,
+  coreNavItems, visibleExtensionItems
 } from "../../web/src/config/navigation.js";
 import {
   PERMISSION_CATALOG, PERMISSION_ACTIONS, ROLES,
@@ -128,6 +129,27 @@ test("G14-01 导航单一注册表：结构完整、分组有序、菜单/路由
   assert.equal(isNavVisible(guarded, () => false), false);
   assert.equal(isNavVisible(guarded, () => true), true);
   assert.equal(isNavVisible(plain, () => false), true);
+
+  // 扩展菜单默认标记 extension，母版核心菜单不得混入；无权时扩展列表为空。
+  const extensions = NAV_ITEMS.filter((item) => item.extension);
+  assert.ok(extensions.length >= 5, "扩展菜单项不足");
+  for (const item of extensions) {
+    assert.equal(item.group, "groupExtension", `扩展项分组错误: ${item.path}`);
+    assert.ok(item.permission, `扩展项必须挂权限: ${item.path}`);
+  }
+  assert.ok(coreNavItems().every((item) => !item.extension), "coreNavItems 混入了扩展项");
+  assert.equal(visibleExtensionItems(() => false).length, 0, "无权时仍暴露扩展菜单");
+  assert.equal(visibleExtensionItems(() => true).length, extensions.length);
+
+  // 控制台不得在无权限时盲打扩展 API；扩展分组空列表时侧栏不渲染。
+  const dashboard = get("web/src/views/Dashboard.vue");
+  assert.match(dashboard, /canFiles|auth\.can\('\/api\/v1\/files'/, "控制台未按权限门控文件统计");
+  assert.match(dashboard, /canTasks|auth\.can\('\/api\/v1\/tasks'/, "控制台未按权限门控任务统计");
+  assert.match(appGo, /Register\("system\.ping"/, "开放 API 未注册 system.ping");
+  assert.match(appGo, /Register\("system\.version"/, "开放 API 未注册 system.version");
+  assert.match(appGo, /idempotencyStore\.DeleteExpired/, "Scheduler 未接到幂等清理");
+  assert.match(appGo, /securityRecorder\.DeleteBefore/, "Scheduler 未接到安全事件清理");
+  assert.match(appGo, /scheduler\.NewWorker/, "未启动 Scheduler 轮询 Worker");
 
   // 单一数据源：路由与布局都从注册表派生，不得再手写一份菜单数组。
   assert.match(web.router, /NAV_ITEMS\.map/, "路由未由导航注册表生成");

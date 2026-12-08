@@ -31,9 +31,13 @@
               <el-option :label="$t('未分配')" value="__none__" />
               <el-option v-for="r in roleOptions" :key="r.name" :label="roleLabel(r)" :value="r.name" />
             </el-select>
-            <el-select v-model="statusFilter" clearable :placeholder="$t('全部状态')" style="width: 130px" @change="onFilterChange">
+            <el-select v-model="statusFilter" clearable :placeholder="$t('全部状态')" style="width: 140px" @change="onFilterChange">
               <el-option :label="$t('正常')" value="active" />
+              <el-option :label="$t('待激活')" value="pending" />
+              <el-option :label="$t('冻结')" value="frozen" />
               <el-option :label="$t('停用')" value="disabled" />
+              <el-option :label="$t('注销中')" value="closing" />
+              <el-option :label="$t('已注销')" value="closed" />
               <el-option :label="$t('锁定')" value="locked" />
             </el-select>
             <el-select v-model="subjectFilter" clearable :placeholder="$t('全部主体类型')" style="width: 150px" @change="onFilterChange">
@@ -278,11 +282,8 @@
             </el-form-item>
             <div class="form-grid">
               <el-form-item :label="$t('状态')">
-                <el-select v-model="detailForm.status" :disabled="detailUser.id === auth.user?.user_id">
-                  <el-option :label="$t('正常')" value="active" />
-                  <el-option :label="$t('停用')" value="disabled" />
-                  <el-option :label="$t('锁定')" value="locked" />
-                </el-select>
+                <el-tag size="small" :type="statusTagType(detailForm.status)" effect="light">{{ statusLabel(detailForm.status) }}</el-tag>
+                <p class="hint">{{ $t('账户状态请在下方生命周期面板操作，不能在资料设置中直接修改。') }}</p>
               </el-form-item>
               <el-form-item :label="$t('下次登录须改密')"><el-switch v-model="detailForm.must_change_password" /></el-form-item>
             </div>
@@ -302,6 +303,14 @@
         <div class="detail-section">
           <div class="detail-title">{{ $t('用户扩展设置') }}</div>
           <UserExtensionSettings v-if="detailUser" :user-id="detailUser.id" />
+        </div>
+
+        <div class="detail-section">
+          <UserLifecyclePanel
+            v-if="detailUser"
+            :user-id="detailUser.id"
+            @changed="onLifecycleChanged"
+          />
         </div>
 
         <div class="detail-section">
@@ -346,6 +355,7 @@ import { formatDateTime } from '../utils/datetime'
 import { useAuthStore } from '../stores/auth'
 import { ROLES, ROLE_SOURCE } from '../config/permission-catalog'
 import UserExtensionSettings from '../components/UserExtensionSettings.vue'
+import UserLifecyclePanel from '../components/UserLifecyclePanel.vue'
 
 const VIEW_STORAGE_KEY = 'aggrelay_users_view'
 const auth = useAuthStore()
@@ -441,9 +451,23 @@ function roleTagType(value) {
   }[value] || 'info'
 }
 function statusLabel(value) {
-  return { active: t('正常'), disabled: t('停用'), locked: t('锁定') }[value] || value
+  return {
+    active: t('正常'), pending: t('待激活'), frozen: t('冻结'),
+    disabled: t('停用'), closing: t('注销中'), closed: t('已注销'), locked: t('锁定')
+  }[value] || value
 }
-function statusTagType(value) { return { active: 'success', disabled: 'danger', locked: 'warning' }[value] || 'info' }
+function statusTagType(value) {
+  return {
+    active: 'success', pending: 'info', frozen: 'warning',
+    disabled: 'danger', closing: 'warning', closed: 'info', locked: 'warning'
+  }[value] || 'info'
+}
+function onLifecycleChanged(account) {
+  if (!detailUser.value || !account) return
+  detailUser.value = { ...detailUser.value, status: account.status }
+  detailForm.status = account.status
+  reloadUsers()
+}
 function subjectLabel(value) {
   const found = subjectTypes.value.find((item) => item.name === value)
   return found ? t(found.label) : (value || t('平台用户'))

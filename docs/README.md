@@ -1,11 +1,12 @@
 # 文档索引
 
-更新时间：2026-12-06
+更新时间：2026-12-08
 适用环境：Ubuntu 22.04.5 LTS 生产部署
-维护范围：Aggrelay 全部工程交付物
+维护范围：Aggrelay（Go Universal Admin V2.0 母版）全部工程交付物
 
 ## 阅读顺序
 
+0. [V2.0 阶段实施进度](V2.0/09-阶段实施进度.md)（母版能力边界与落地状态；详设见同目录 `01`～`08`）
 1. [项目现状调查](architecture/项目现状调查.md)
 2. [版本策略](architecture/版本策略.md)
 3. [Windows 环境盘点](reports/environment/20261126-Windows环境盘点.md)

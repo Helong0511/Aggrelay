@@ -8,9 +8,9 @@
       <el-button @click="load" :loading="loading"><el-icon><Refresh /></el-icon>{{ $t('刷新') }}</el-button>
     </div>
 
-    <!-- Stat cards -->
-    <el-row :gutter="16">
-      <el-col :xs="24" :sm="12" :md="6">
+    <!-- 扩展能力统计：无权限时不请求、不展示，避免控制台噪音 -->
+    <el-row v-if="showExtensionStats" :gutter="16">
+      <el-col v-if="canFiles" :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-icon files"><el-icon :size="24"><FolderOpened /></el-icon></div>
           <div class="stat-content">
@@ -19,7 +19,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col v-if="canTasks" :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-icon tasks"><el-icon :size="24"><List /></el-icon></div>
           <div class="stat-content">
@@ -28,7 +28,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col v-if="canTasks" :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-icon pending"><el-icon :size="24"><Clock /></el-icon></div>
           <div class="stat-content">
@@ -37,7 +37,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col v-if="canNotifications" :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-icon notifs"><el-icon :size="24"><Bell /></el-icon></div>
           <div class="stat-content">
@@ -49,8 +49,8 @@
     </el-row>
 
     <!-- Health + Recent -->
-    <el-row :gutter="16" style="margin-top:16px">
-      <el-col :md="8">
+    <el-row :gutter="16" :style="showExtensionStats ? 'margin-top:16px' : undefined">
+      <el-col :md="canFiles ? 8 : 24">
         <div class="card">
           <div class="card-title">{{ $t('🩺 服务健康') }}</div>
           <div style="margin-top:12px">
@@ -74,7 +74,7 @@
         </div>
       </el-col>
 
-      <el-col :md="16">
+      <el-col v-if="canFiles" :md="16">
         <div class="card">
           <div class="card-head">
             <span class="card-title">{{ $t('📁 最近文件') }}</span>
@@ -101,10 +101,17 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { Refresh, FolderOpened, List, Clock, Bell } from '@element-plus/icons-vue'
 import api from '../utils/request'
 import { formatDateTime } from '../utils/datetime'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const canFiles = computed(() => auth.can('/api/v1/files', 'GET'))
+const canTasks = computed(() => auth.can('/api/v1/tasks', 'GET'))
+const canNotifications = computed(() => auth.can('/api/v1/notifications', 'GET'))
+const showExtensionStats = computed(() => canFiles.value || canTasks.value || canNotifications.value)
 
 const loading = ref(false)
 const stats = ref({ files: 0, tasks: 0, pending: 0, unread: 0 })
@@ -115,18 +122,41 @@ async function load() {
   loading.value = true
   const start = Date.now()
   try {
-    const [files, tasks, pendingTasks, notifs] = await Promise.all([
-      api.get('/api/v1/files', { params: { limit: 5 } }).catch(() => ({ items: [] })),
-      api.get('/api/v1/tasks', { params: { limit: 100 } }).catch(() => ({ items: [] })),
-      api.get('/api/v1/tasks', { params: { limit: 100, status: 'pending' } }).catch(() => ({ items: [] })),
-      api.get('/api/v1/notifications', { params: { limit: 1 } }).catch(() => ({ items: [], unread_count: 0 }))
-    ])
+    const requests = []
+    if (canFiles.value) {
+      requests.push(api.get('/api/v1/files', { params: { limit: 5 } }).catch(() => ({ items: [] })))
+    } else {
+      requests.push(Promise.resolve(null))
+    }
+    if (canTasks.value) {
+      requests.push(api.get('/api/v1/tasks', { params: { limit: 100 } }).catch(() => ({ items: [] })))
+      requests.push(api.get('/api/v1/tasks', { params: { limit: 100, status: 'pending' } }).catch(() => ({ items: [] })))
+    } else {
+      requests.push(Promise.resolve(null), Promise.resolve(null))
+    }
+    if (canNotifications.value) {
+      requests.push(api.get('/api/v1/notifications', { params: { limit: 1 } }).catch(() => ({ items: [], unread_count: 0 })))
+    } else {
+      requests.push(Promise.resolve(null))
+    }
+
+    const [files, tasks, pendingTasks, notifs] = await Promise.all(requests)
     // 后端列表为键集游标分页、无总数接口，统计展示「近 100 条」口径，超出显示 100+。
-    stats.value.tasks = (tasks.items || []).length >= 100 ? '100+' : (tasks.items || []).length
-    stats.value.pending = (pendingTasks.items || []).length >= 100 ? '100+' : (pendingTasks.items || []).length
-    stats.value.unread = notifs.unread_count ?? 0
-    stats.value.files = (files.items || []).length
-    recentFiles.value = files.items || []
+    if (tasks) {
+      stats.value.tasks = (tasks.items || []).length >= 100 ? '100+' : (tasks.items || []).length
+    }
+    if (pendingTasks) {
+      stats.value.pending = (pendingTasks.items || []).length >= 100 ? '100+' : (pendingTasks.items || []).length
+    }
+    if (notifs) {
+      stats.value.unread = notifs.unread_count ?? 0
+    }
+    if (files) {
+      stats.value.files = (files.items || []).length
+      recentFiles.value = files.items || []
+    } else {
+      recentFiles.value = []
+    }
 
     // 就绪检查：/readyz 返回 {status, checks:[{name,status,latencyMs}]}，无 uptime 概念。
     health.value.latency = Date.now() - start

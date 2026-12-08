@@ -33,6 +33,23 @@ test("G18-02 app 装配使用 builtin.Build 且暴露平台模块只读 API", as
   assert.match(appGo, /\/api\/v1\/platform\/modules/, "必须注册平台模块 API");
   assert.match(appGo, /permitted\("\/api\/v1\/platform\/modules",\s*http\.MethodGet/,
     "平台模块 API 必须走 permitted()");
+  assert.match(appGo, /WithCodeResolver\(adminStore\)/, "必须启用语义权限码双轨解析");
+  assert.match(appGo, /versioncheck\.Check/, "启动必须核对 V2 迁移版本");
+  assert.match(appGo, /RunInitialize\(/, "启动必须调用模块 Initialize");
+  assert.match(appGo, /RunStart\(/, "启动必须调用模块 Start");
+  assert.match(appGo, /RunStop\(/, "关闭必须调用模块 Stop");
+  assert.match(appGo, /moduleGate\.RequirePath\(\)/, "必须挂载模块路由门控");
+  assert.match(appGo, /builtin\.RouteBindings\(\)/, "必须登记扩展路由绑定");
+  const platformAPI = await read("internal/api/platform_modules.go");
+  assert.match(platformAPI, /CollectContributions/, "平台模块 API 应返回模块贡献");
+  assert.match(platformAPI, /route_bindings/, "平台模块 API 应返回路由绑定");
+  const contributors = await read("internal/modules/builtin/contributors.go");
+  assert.match(contributors, /systemConfigModule/, "缺少 system.config 贡献模块");
+  assert.match(contributors, /systemSchedulerModule/, "缺少 system.scheduler 贡献模块");
+  assert.match(contributors, /systemOpenAPIModule/, "缺少 system.openapi 贡献模块");
+  const routes = await read("internal/modules/builtin/routes.go");
+  assert.match(routes, /CodeFileCenter/, "路由绑定缺少文件中心");
+  assert.match(routes, /CodeTaskCenter/, "路由绑定缺少任务中心");
 });
 
 test("G18-03 迁移 0023 与 Profiles 双轨注释存在", async () => {

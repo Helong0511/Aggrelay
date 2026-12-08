@@ -263,15 +263,20 @@ type AuthConf struct {
 	JWTIssuer     string `json:",default=aggrelay-api"`
 	JWTAudience   string `json:",default=aggrelay-web"`
 	JWTTTLMinutes int    `json:",default=60"`
+	// AnonymizeOnClose 为 true 时，确认注销会脱敏联系信息并替换密码哈希（默认 false）。
+	AnonymizeOnClose bool `json:",optional"`
 
 	secret string
 }
 
 // RateLimitConf 描述进程内限流参数。桶数量上限用于约束内存占用。
+// Login* 按客户端 IP 限流；LoginIdentity* 按租户+用户名限流，用于跨 IP 撞码防护。
 type RateLimitConf struct {
-	LoginPerSecond float64 `json:",default=5"`
-	LoginBurst     int     `json:",default=10"`
-	MaxKeys        int     `json:",default=10000"`
+	LoginPerSecond         float64 `json:",default=5"`
+	LoginBurst             int     `json:",default=10"`
+	LoginIdentityPerSecond float64 `json:",default=0.2"`
+	LoginIdentityBurst     int     `json:",default=5"`
+	MaxKeys                int     `json:",default=10000"`
 }
 
 // WebhookConf 描述外部回调签名校验参数。
@@ -613,6 +618,12 @@ func (r RateLimitConf) validate() error {
 	}
 	if r.LoginBurst < 1 || r.LoginBurst > 1000 {
 		return fmt.Errorf("RateLimit LoginBurst 必须在 1..1000 之间，当前为 %d", r.LoginBurst)
+	}
+	if r.LoginIdentityPerSecond < 0.05 || r.LoginIdentityPerSecond > 10 {
+		return fmt.Errorf("RateLimit LoginIdentityPerSecond 必须在 0.05..10 之间，当前为 %v", r.LoginIdentityPerSecond)
+	}
+	if r.LoginIdentityBurst < 1 || r.LoginIdentityBurst > 100 {
+		return fmt.Errorf("RateLimit LoginIdentityBurst 必须在 1..100 之间，当前为 %d", r.LoginIdentityBurst)
 	}
 	if r.MaxKeys < 100 || r.MaxKeys > 100000 {
 		return fmt.Errorf("RateLimit MaxKeys 必须在 100..100000 之间，当前为 %d", r.MaxKeys)

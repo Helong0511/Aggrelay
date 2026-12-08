@@ -6,10 +6,61 @@ const TOKEN_KEY = 'aggrelay_token'
 const USER_KEY = 'aggrelay_user'
 const TENANT_KEY = 'aggrelay_tenant'
 
+/**
+ * 会话级存储：关闭浏览器（标签页会话结束）后令牌失效，避免本地持久登录。
+ * 同时清掉历史 localStorage 中的同名键，防止旧版本残留令牌被继续使用。
+ */
+function readSession(key) {
+  try {
+    return sessionStorage.getItem(key) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeSession(key, value) {
+  try {
+    sessionStorage.setItem(key, value)
+  } catch {
+    // 隐私模式等不可用时忽略；内存中的 ref 仍可支撑当前标签页。
+  }
+  try {
+    localStorage.removeItem(key)
+  } catch { /* ignore */ }
+}
+
+function clearSession(key) {
+  try {
+    sessionStorage.removeItem(key)
+  } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(key)
+  } catch { /* ignore */ }
+}
+
+function readSessionJSON(key) {
+  const raw = readSession(key)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
+
+// 启动时清掉旧版 localStorage 令牌，避免「关浏览器仍登录」。
+;['aggrelay_token', 'aggrelay_user', 'aggrelay_tenant'].forEach((key) => {
+  try {
+    if (!sessionStorage.getItem(key) && localStorage.getItem(key)) {
+      localStorage.removeItem(key)
+    }
+  } catch { /* ignore */ }
+})
+
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref(localStorage.getItem(TOKEN_KEY) || '')
-  const user = ref(JSON.parse(localStorage.getItem(USER_KEY) || 'null'))
-  const tenantId = ref(localStorage.getItem(TENANT_KEY) || '')
+  const token = ref(readSession(TOKEN_KEY))
+  const user = ref(readSessionJSON(USER_KEY))
+  const tenantId = ref(readSession(TENANT_KEY))
   // null 表示尚未从后端加载，避免旧会话误判为「无任何权限」
   const permissions = ref(Array.isArray(user.value?.permissions) ? user.value.permissions : null)
   const roles = ref(Array.isArray(user.value?.roles) ? user.value.roles : [])
@@ -48,9 +99,9 @@ export const useAuthStore = defineStore('auth', () => {
     if (Array.isArray(me.permissions)) permissions.value = me.permissions
     if (me.tenant_id) {
       tenantId.value = me.tenant_id
-      localStorage.setItem(TENANT_KEY, me.tenant_id)
+      writeSession(TENANT_KEY, me.tenant_id)
     }
-    localStorage.setItem(USER_KEY, JSON.stringify(user.value))
+    writeSession(USER_KEY, JSON.stringify(user.value))
   }
 
   /** 刷新当前用户信息与权限，供布局启动时同步角色变化。 */
@@ -80,10 +131,10 @@ export const useAuthStore = defineStore('auth', () => {
   async function applySession(res, tenant_id, fallbackUsername) {
     if (!res || typeof res !== 'object' || typeof res.token !== 'string' || !res.token) return false
     token.value = res.token
-    localStorage.setItem(TOKEN_KEY, token.value)
+    writeSession(TOKEN_KEY, token.value)
     if (tenant_id) {
       tenantId.value = tenant_id
-      localStorage.setItem(TENANT_KEY, tenant_id)
+      writeSession(TENANT_KEY, tenant_id)
     }
     try {
       const me = await api.get('/api/v1/auth/me')
@@ -127,9 +178,9 @@ export const useAuthStore = defineStore('auth', () => {
     tenantId.value = ''
     permissions.value = null
     roles.value = []
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(USER_KEY)
-    localStorage.removeItem(TENANT_KEY)
+    clearSession(TOKEN_KEY)
+    clearSession(USER_KEY)
+    clearSession(TENANT_KEY)
   }
 
   return { token, user, tenantId, roles, permissions, username, isAuthenticated,
