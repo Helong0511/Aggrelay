@@ -36,7 +36,8 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0021_casbin_policy_version', '0bdf9445c43b029e9e2281c51daeefdf9705e4bbd420bffc5fa5217c3c1aeff1'),
     ('0022_user_security_epoch', 'c9e3d625fedb830ee28bd6c7949ddb0d27b211485711fba94ea4463fed06b7a2'),
     ('0023_platform_module_catalog', '512d74fc4e13d65c6a930ce42aea3de5a622fca40515eef12ce8390d39413788'),
-    ('0024_role_model_super_admin', '25a9c46413509209dfbf78b8f718f56e70000db229a3c94310b95de153fddfbc')
+    ('0024_role_model_super_admin', '25a9c46413509209dfbf78b8f718f56e70000db229a3c94310b95de153fddfbc'),
+    ('0025_fix_customer_role', 'ff3f99f8fd5bc1e9c75a389366351814ea99d017b2d069048c98d02e9aebcb0b')
 ON CONFLICT (version) DO UPDATE
 SET checksum = EXCLUDED.checksum
 WHERE schema_migrations.checksum <> EXCLUDED.checksum;

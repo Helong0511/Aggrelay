@@ -130,8 +130,8 @@ BEGIN
     IF v_providers <> 6 THEN
         RAISE EXCEPTION '第三方平台目录应为 6 条，实际 % 条', v_providers;
     END IF;
-    IF v_ledger <> 23 THEN
-        RAISE EXCEPTION '迁移版本台账应为 23 条，实际 % 条', v_ledger;
+    IF v_ledger <> 24 THEN
+        RAISE EXCEPTION '迁移版本台账应为 24 条，实际 % 条', v_ledger;
     END IF;
     IF v_users <> 0 THEN
         RAISE EXCEPTION '基线不得内置任何用户账号，实际 % 个；请用 aggrelay-bootstrap 创建', v_users;
