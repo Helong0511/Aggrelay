@@ -63,6 +63,7 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/permission-catalog", Action: "GET"},
 		{Object: "/api/v1/permission-catalog", Action: "PUT"},
 		{Object: "/api/v1/audit-logs", Action: "GET"},
+		{Object: "/api/v1/platform/modules", Action: "GET"},
 		// 阶段 9：用户主体类型、谷歌验证码与其它平台授权登录信息。
 		{Object: "/api/v1/user-extensions", Action: "GET"},
 		{Object: "/api/v1/user-extensions", Action: "PUT"},
@@ -74,6 +75,10 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/user-external-identities", Action: "POST"},
 		{Object: "/api/v1/user-external-identities", Action: "PUT"},
 		{Object: "/api/v1/user-external-identities", Action: "DELETE"},
+		// 超级管理员安全凭据：查看谷歌验证密钥；重置恢复码；清除 MFA。
+		{Object: "/api/v1/user-security", Action: "GET"},
+		{Object: "/api/v1/user-security", Action: "PUT"},
+		{Object: "/api/v1/user-security", Action: "DELETE"},
 	}
 }
 

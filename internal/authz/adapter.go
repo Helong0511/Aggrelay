@@ -16,7 +16,8 @@ const policyColumnCount = 6
 // SQLAdapter 将 Casbin 策略持久化到 PostgreSQL 的 casbin_rule 表。
 // 所有租户共用同一张表，租户隔离依赖模型中的 domain 匹配，而非物理分表。
 type SQLAdapter struct {
-	db *sql.DB
+	db      *sql.DB
+	version *PolicyVersion
 }
 
 // 编译期确认 SQLAdapter 满足 Casbin 适配器接口。
@@ -24,8 +25,11 @@ var _ persist.Adapter = (*SQLAdapter)(nil)
 
 // NewSQLAdapter 使用进程内唯一连接池构造策略适配器。
 func NewSQLAdapter(db *sql.DB) *SQLAdapter {
-	return &SQLAdapter{db: db}
+	return &SQLAdapter{db: db, version: NewPolicyVersion(db)}
 }
+
+// PolicyVersion 返回适配器使用的数据库版本存储。
+func (a *SQLAdapter) PolicyVersion() *PolicyVersion { return a.version }
 
 const loadPolicyQuery = `SELECT ptype, v0, v1, v2, v3, v4, v5 FROM casbin_rule ORDER BY id`
 
@@ -90,6 +94,9 @@ func (a *SQLAdapter) SavePolicy(m model.Model) error {
 			}
 		}
 	}
+	if _, err := a.version.BumpTx(ctx, tx); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交策略保存事务失败: %w", err)
 	}
@@ -105,7 +112,7 @@ func (a *SQLAdapter) AddPolicy(_ string, ptype string, rule []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.db.ExecContext(context.Background(), insertPolicyQuery, args...); err != nil {
+	if err := a.execVersioned(context.Background(), insertPolicyQuery, args...); err != nil {
 		return fmt.Errorf("新增 Casbin 策略失败: %w", err)
 	}
 	return nil
@@ -115,7 +122,7 @@ func (a *SQLAdapter) AddPolicy(_ string, ptype string, rule []string) error {
 func (a *SQLAdapter) RemovePolicy(_ string, ptype string, rule []string) error {
 	condition, args := buildMatchCondition(ptype, 0, rule)
 	query := `DELETE FROM casbin_rule WHERE ` + condition
-	if _, err := a.db.ExecContext(context.Background(), query, args...); err != nil {
+	if err := a.execVersioned(context.Background(), query, args...); err != nil {
 		return fmt.Errorf("删除 Casbin 策略失败: %w", err)
 	}
 	return nil
@@ -125,8 +132,27 @@ func (a *SQLAdapter) RemovePolicy(_ string, ptype string, rule []string) error {
 func (a *SQLAdapter) RemoveFilteredPolicy(_ string, ptype string, fieldIndex int, fieldValues ...string) error {
 	condition, args := buildMatchCondition(ptype, fieldIndex, fieldValues)
 	query := `DELETE FROM casbin_rule WHERE ` + condition
-	if _, err := a.db.ExecContext(context.Background(), query, args...); err != nil {
+	if err := a.execVersioned(context.Background(), query, args...); err != nil {
 		return fmt.Errorf("按条件删除 Casbin 策略失败: %w", err)
+	}
+	return nil
+}
+
+// execVersioned 把单条策略变更与版本递增放入同一事务，防止策略已变但版本未推进。
+func (a *SQLAdapter) execVersioned(ctx context.Context, query string, args ...any) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启策略变更事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	if _, err := a.version.BumpTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交策略变更事务失败: %w", err)
 	}
 	return nil
 }

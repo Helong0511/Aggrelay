@@ -25,6 +25,8 @@ const (
 type stubStore struct {
 	u        *user.User
 	err      error
+	users    []*user.User
+	errs     []error
 	hits     int
 	username string
 }
@@ -32,6 +34,17 @@ type stubStore struct {
 func (s *stubStore) FindByUsername(_ context.Context, _, username string) (*user.User, error) {
 	s.hits++
 	s.username = username
+	if len(s.users) > 0 {
+		index := s.hits - 1
+		if index >= len(s.users) {
+			index = len(s.users) - 1
+		}
+		var err error
+		if index < len(s.errs) {
+			err = s.errs[index]
+		}
+		return s.users[index], err
+	}
 	return s.u, s.err
 }
 
@@ -185,6 +198,62 @@ func TestLoginRejectsInactiveUser(t *testing.T) {
 	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
 
 	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+}
+
+func TestLoginRechecksUserBeforeIssuingToken(t *testing.T) {
+	active := activeUser(t, testPassword)
+	disabled := *active
+	disabled.Status = "disabled"
+	store := &stubStore{users: []*user.User{active, &disabled}}
+	issuer := &stubIssuer{token: "unused"}
+	handler := newLoginHandler(t, store, issuer)
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, recorder, http.StatusUnauthorized, "invalid_credentials")
+	if store.hits != 2 {
+		t.Fatalf("签发前必须重新查询用户，实际查询 %d 次", store.hits)
+	}
+	if issuer.tenant != "" {
+		t.Fatal("复核时用户已停用，不得签发令牌")
+	}
+}
+
+type toggledMFAReader struct {
+	enabled bool
+}
+
+func (s toggledMFAReader) MFAEnabled(context.Context, string, string) (bool, error) {
+	return s.enabled, nil
+}
+
+type stubChallengeIssuer struct {
+	token string
+}
+
+func (s stubChallengeIssuer) Issue(string, string, string) (string, error) {
+	return s.token, nil
+}
+
+func TestLoginRecheckRoutesNewlyEnabledMFAIntoChallenge(t *testing.T) {
+	store := &stubStore{u: activeUser(t, testPassword)}
+	issuer := &stubIssuer{token: "must-not-issue"}
+	handler := newLoginHandler(t, store, issuer).
+		WithMFA(toggledMFAReader{enabled: true}, stubChallengeIssuer{token: "challenge-token"})
+
+	recorder := httptest.NewRecorder()
+	handler.Login(recorder, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	if recorder.Code != http.StatusAccepted || !strings.Contains(recorder.Body.String(), "challenge-token") {
+		t.Fatalf("签发前发现 MFA 已开启应返回挑战票据，实际 %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if store.hits != 2 {
+		t.Fatalf("进入 MFA 分支前必须重新查询用户，实际查询 %d 次", store.hits)
+	}
+	if issuer.tenant != "" {
+		t.Fatal("MFA 已开启时不得签发访问令牌")
+	}
 }
 
 func TestLoginRejectsInvalidInput(t *testing.T) {

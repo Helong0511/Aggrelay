@@ -92,9 +92,18 @@ func ValidStatus(status string) bool {
 const taskColumns = `id::text, tenant_id::text, title, description,
 assignee_user_id::text, creator_user_id::text, status, due_at, created_at, updated_at, version`
 
+// 创建时强制负责人与创建人属于同一租户且未删除，避免跨租户/幽灵用户引用。
 const insertTaskQuery = `INSERT INTO tasks
 (id, tenant_id, title, description, assignee_user_id, creator_user_id, status, due_at)
-VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6::uuid, $7, $8)
+SELECT $1::uuid, $2::uuid, $3, $4, $5::uuid, $6::uuid, $7, $8
+WHERE EXISTS (
+    SELECT 1 FROM users
+    WHERE id = $5::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL
+)
+AND EXISTS (
+    SELECT 1 FROM users
+    WHERE id = $6::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL
+)
 RETURNING ` + taskColumns
 
 const findTaskQuery = `SELECT ` + taskColumns + `
@@ -178,6 +187,9 @@ func (s *PostgresStore) Create(ctx context.Context, t *Task) error {
 	created, err := scanTask(tx.QueryRowContext(ctx, insertTaskQuery,
 		t.ID, t.TenantID, t.Title, t.Description, t.AssigneeUserID, t.CreatorUserID, t.Status, due))
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: 负责人或创建人不属于当前组织", ErrInvalidArgument)
+		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return ErrConflict

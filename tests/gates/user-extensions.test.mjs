@@ -17,7 +17,7 @@ import { createHmac } from "node:crypto";
 import { readFile, access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PERMISSION_CATALOG, flattenCatalog, validateCatalogShape } from "../../web/src/config/permission-catalog.js";
+import { PERMISSION_CATALOG, ROLES, flattenCatalog, validateCatalogShape } from "../../web/src/config/permission-catalog.js";
 import { TEXT_CATALOG } from "../../web/src/i18n/text-catalog.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -28,7 +28,7 @@ const exists = async (relative) => {
 
 const [
   totpGo, storeGo, totpTest, storeTest, extHandlerGo, challengeGo, loginGo,
-  appGo, bootstrapGo, sql0016, sql0017, sql0018, sql0019, sql0014,
+  appGo, bootstrapGo, sql0016, sql0017, sql0018, sql0019, sql0014, sql0023, sql0024,
   extVue, usersVue, loginVue, authStore, catalogJs, workflow, makefile,
   gatesDoc, docIndex, readme, spec, openapiGate, adminRbacGate
 ] = await Promise.all([
@@ -46,6 +46,8 @@ const [
   read("deploy/migrations/0018_user_extensions.sql"),
   read("deploy/migrations/0019_user_extension_policy_baseline.sql"),
   read("deploy/migrations/0014_role_policies.sql"),
+  read("deploy/migrations/0023_platform_module_catalog.sql"),
+  read("deploy/migrations/0024_role_model_super_admin.sql"),
   read("web/src/components/UserExtensionSettings.vue"),
   read("web/src/views/Users.vue"),
   read("web/src/views/Login.vue"),
@@ -78,7 +80,7 @@ function frontendPermissionSet() {
 
 function catalogSQLSet() {
   const result = new Set();
-  for (const source of [sql0016, sql0018]) {
+  for (const source of [sql0016, sql0018, sql0023, sql0024]) {
     for (const block of source.matchAll(/INSERT INTO permission_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/g)) {
       for (const m of block[1].matchAll(/\(\s*'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'/g)) {
         result.add(`${m[1]}|${m[2]}`);
@@ -90,8 +92,11 @@ function catalogSQLSet() {
 
 function baselinePolicySet() {
   const result = new Set();
-  for (const source of [sql0014, sql0017, sql0019]) {
+  for (const source of [sql0014, sql0017, sql0019, sql0023, sql0024]) {
     for (const m of source.matchAll(/\(\s*'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'\s*\)/g)) {
+      result.add(`${m[1]}|${m[2]}`);
+    }
+    for (const m of source.matchAll(/'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'/g)) {
       result.add(`${m[1]}|${m[2]}`);
     }
   }
@@ -289,9 +294,12 @@ test("G16-07 权限清单五处同源，新增端点全部经服务端授权", (
     assert.ok(sql0019.includes(object), `0019 基线缺少 ${object}`);
     assert.ok(bootstrapGo.includes(object), `bootstrap 缺少 ${object}`);
   }
+  assert.ok(appGo.includes('permitted("/api/v1/user-security"'), "user-security 未挂 permitted()");
+  assert.ok(sql0024.includes("/api/v1/user-security"), "0024 缺少 user-security");
+  assert.ok(bootstrapGo.includes("/api/v1/user-security"), "bootstrap 缺少 user-security");
   assert.match(adminRbacGate, /sql0018/, "G15 门禁未纳入 0018 回填");
   assert.match(adminRbacGate, /sql0019/, "G15 门禁未纳入 0019 基线");
-  assert.equal(flattenCatalog().length, 3 * frontend.size);
+  assert.equal(flattenCatalog().length, ROLES.length * frontend.size);
 });
 
 test("G16-08 前端把每个设置都体现出来，只调用真实接口", () => {

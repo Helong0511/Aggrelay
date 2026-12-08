@@ -2,8 +2,9 @@
 -- Aggrelay 标准平台全量基线 · 03 创建约束（外键 / CHECK / 域约束）
 -- 目标 PostgreSQL 16 / UTF-8 / UTC。
 --
--- 【事实源】deploy/migrations 中通过 ALTER TABLE ... ADD CONSTRAINT 追加的 23 个具名约束
+-- 【事实源】deploy/migrations 中通过 ALTER TABLE ... ADD CONSTRAINT 追加的 24 个具名约束
 --   （0007 / 0016 / 0018），加上 files_status_check 的最终态，一比一落地。
+--   0021 的 id=1 CHECK 为建表内联约束，已合并在 02_创建表结构.sql，不在此重复。
 -- 【NOT VALID 说明】迁移对部分约束使用 NOT VALID，仅为兼容已存在历史数据的升级场景；
 --   本基线面向全新空库，没有历史行，因此这里直接建立完全生效（convalidated = true）的约束。
 --   两者对新写入的约束语义完全相同，差别只在 pg_constraint.convalidated 标记。
@@ -131,5 +132,34 @@ ALTER TABLE user_external_identities ADD CONSTRAINT user_external_provider_fk
 ALTER TABLE user_mfa_challenge_jtis DROP CONSTRAINT IF EXISTS user_mfa_challenge_jtis_user_fk;
 ALTER TABLE user_mfa_challenge_jtis ADD CONSTRAINT user_mfa_challenge_jtis_user_fk
     FOREIGN KEY (user_id) REFERENCES user_mfa (user_id) ON DELETE CASCADE;
+
+
+-- ----------------------------------------------------------------------------
+-- 约束中文注释（COMMENT ON CONSTRAINT）
+-- ----------------------------------------------------------------------------
+COMMENT ON CONSTRAINT files_status_check ON files IS '文件状态仅允许 active 或 deleted';
+COMMENT ON CONSTRAINT users_display_name_check ON users IS '显示名最长 128 字节';
+COMMENT ON CONSTRAINT users_email_check ON users IS '邮箱最长 254 字节且禁止换行';
+COMMENT ON CONSTRAINT users_phone_check ON users IS '手机号最长 32 字节';
+COMMENT ON CONSTRAINT users_locale_check ON users IS '语言标签长度限制';
+COMMENT ON CONSTRAINT users_timezone_check ON users IS '时区字符串长度限制';
+COMMENT ON CONSTRAINT users_notes_check ON users IS '备注最长限制';
+COMMENT ON CONSTRAINT users_failed_login_check ON users IS '失败登录次数非负';
+COMMENT ON CONSTRAINT users_username_check ON users IS '用户名长度与字符集约束';
+COMMENT ON CONSTRAINT users_subject_type_check ON users IS '主体类型枚举约束';
+COMMENT ON CONSTRAINT users_external_ref_check ON users IS '外部编号长度约束';
+COMMENT ON CONSTRAINT users_profile_check ON users IS 'profile 必须是 JSON 对象';
+COMMENT ON CONSTRAINT users_parent_user_fk ON users IS '上级用户必须存在于 users';
+COMMENT ON CONSTRAINT audit_logs_target_check ON audit_logs IS '审计目标字段合法性';
+COMMENT ON CONSTRAINT audit_logs_actor_check ON audit_logs IS '审计操作者字段合法性';
+COMMENT ON CONSTRAINT audit_logs_before_check ON audit_logs IS 'before_data 必须为对象或空';
+COMMENT ON CONSTRAINT audit_logs_after_check ON audit_logs IS 'after_data 必须为对象或空';
+COMMENT ON CONSTRAINT casbin_rule_ptype_check ON casbin_rule IS 'ptype 仅允许 p 或 g';
+COMMENT ON CONSTRAINT casbin_rule_domain_check ON casbin_rule IS '租户域非空';
+COMMENT ON CONSTRAINT casbin_rule_subject_check ON casbin_rule IS '策略主体非空';
+COMMENT ON CONSTRAINT user_mfa_user_fk ON user_mfa IS 'MFA 记录必须对应真实用户';
+COMMENT ON CONSTRAINT user_external_user_fk ON user_external_identities IS '第三方绑定必须对应真实用户';
+COMMENT ON CONSTRAINT user_external_provider_fk ON user_external_identities IS '第三方绑定必须对应已登记平台';
+COMMENT ON CONSTRAINT user_mfa_challenge_jtis_user_fk ON user_mfa_challenge_jtis IS '挑战 jti 必须对应真实用户';
 
 COMMIT;

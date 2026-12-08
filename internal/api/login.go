@@ -189,6 +189,20 @@ func (h *LoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 密码校验与令牌签发之间用户状态可能被管理员修改。签发前重新读取主库事实，
+	// 并使用最新用户标识与 MFA 状态决定后续路径，避免 TOCTOU 绕过停用或二步验证。
+	fresh, err := h.store.FindByUsername(r.Context(), tenantID, username)
+	if errors.Is(err, user.ErrNotFound) || (err == nil && (fresh == nil || !fresh.Active())) {
+		h.reject(w, r, tenantID)
+		return
+	}
+	if err != nil {
+		logx.WithContext(r.Context()).Errorf("签发前复核用户失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+	u = fresh
+
 	// 开启谷歌验证码的用户必须完成第二步：此处只签发短期挑战票据，
 	// 不签发访问令牌，避免 MFA 形同虚设。
 	if h.mfa != nil && h.tickets != nil {
@@ -275,8 +289,13 @@ func (h *LoginHandler) resolveTenant(ctx context.Context, req loginRequest) (str
 	return found.ID, nil
 }
 
-// issueToken 优先使用带用户名的签发能力，兼容仅实现 Issue 的签发器。
+// issueToken 优先签发带安全纪元与用户名的令牌，兼容测试中的最小签发器。
 func (h *LoginHandler) issueToken(u *user.User) (string, error) {
+	if issuer, ok := h.issuer.(interface {
+		IssueForWithEpoch(tenantID, userID, username string, securityEpoch int64, now time.Time) (string, error)
+	}); ok {
+		return issuer.IssueForWithEpoch(u.TenantID, u.ID, u.Username, u.SecurityEpoch, h.now())
+	}
 	if issuer, ok := h.issuer.(interface {
 		IssueFor(tenantID, userID, username string, now time.Time) (string, error)
 	}); ok {

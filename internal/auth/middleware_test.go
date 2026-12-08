@@ -18,6 +18,18 @@ type stubVerifier struct {
 	raw    string
 }
 
+type stubSessionChecker struct {
+	err   error
+	calls int
+	sev   int64
+}
+
+func (s *stubSessionChecker) Check(_ context.Context, _, _ string, sev int64) error {
+	s.calls++
+	s.sev = sev
+	return s.err
+}
+
 func (s *stubVerifier) Verify(raw string, _ time.Time) (*Claims, error) {
 	s.raw = raw
 	return s.claims, s.err
@@ -228,6 +240,41 @@ func TestRequireAuthSuccessRecordsNothing(t *testing.T) {
 	}
 	if len(recorder.events) != 0 {
 		t.Fatalf("认证成功不应写安全事件，实际 %d 条", len(recorder.events))
+	}
+}
+
+func TestRequireAuthWithSessionRejectsBumpedEpoch(t *testing.T) {
+	checker := &stubSessionChecker{err: errors.New("安全纪元不匹配")}
+	handler := RequireAuthWithSessionEvents(
+		&stubVerifier{claims: &Claims{TenantID: "tenant-1", UserID: "user-1", SecurityEpoch: 1}},
+		checker, nil,
+	)(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("安全纪元递增后旧令牌不应放行")
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/private", nil)
+	req.Header.Set("Authorization", "Bearer old-token")
+	handler(rec, req)
+	assertUnauthorized(t, rec)
+	if checker.calls != 1 || checker.sev != 1 {
+		t.Fatalf("应以令牌 sev 校验一次会话，calls=%d sev=%d", checker.calls, checker.sev)
+	}
+}
+
+func TestRequireAuthWithSessionAllowsCurrentEpoch(t *testing.T) {
+	checker := &stubSessionChecker{}
+	handler := RequireAuthWithSessionEvents(
+		&stubVerifier{claims: &Claims{TenantID: "tenant-1", UserID: "user-1", SecurityEpoch: 2}},
+		checker, nil,
+	)(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/private", nil)
+	req.Header.Set("Authorization", "Bearer current-token")
+	handler(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("当前安全纪元应放行，实际 %d", rec.Code)
 	}
 }
 

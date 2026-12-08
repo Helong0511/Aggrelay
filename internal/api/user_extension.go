@@ -33,6 +33,8 @@ type ExtensionStore interface {
 	VerifyMFA(ctx context.Context, tenantID, userID, code, recoveryCode string, now time.Time, ch rbac.Change) (*userx.MFAStatus, error)
 	SetMFAEnabled(ctx context.Context, tenantID, userID string, enabled bool, code, recoveryCode string, now time.Time, ch rbac.Change) (*userx.MFAStatus, error)
 	ResetMFA(ctx context.Context, tenantID, userID string, ch rbac.Change) error
+	RevealSecurity(ctx context.Context, tenantID, userID, issuer string) (*userx.SecurityMaterial, error)
+	RegenerateRecoveryCodes(ctx context.Context, tenantID, userID string, ch rbac.Change) ([]string, error)
 	MFAEnabled(ctx context.Context, tenantID, userID string) (bool, error)
 	VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code, recoveryCode string, now time.Time) error
 	ListExternalIdentities(ctx context.Context, tenantID, userID string) ([]userx.ExternalIdentity, error)
@@ -339,6 +341,92 @@ func (h *ExtensionHandler) ResetMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch := h.change(r, claims, "admin.user.mfa.reset", "mfa", "reset_totp")
+	if err := h.store.ResetMFA(r.Context(), claims.TenantID, userID, ch); err != nil {
+		writeExtensionError(w, err)
+		return
+	}
+	noStore(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---------------------------------------------------------------------------
+// 超级管理员安全凭据：查看密钥 / 重置密码与恢复码 / 清除 MFA
+// ---------------------------------------------------------------------------
+
+// GetSecurity GET /api/v1/users/:id/security —— 仅超级管理员策略；密码不可回看。
+func (h *ExtensionHandler) GetSecurity(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	userID, ok := parseUserPathID(w, r)
+	if !ok {
+		return
+	}
+	material, err := h.store.RevealSecurity(r.Context(), claims.TenantID, userID, h.issuer)
+	if err != nil {
+		writeExtensionError(w, err)
+		return
+	}
+	noStore(w)
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	writeJSON(w, http.StatusOK, material)
+}
+
+type securityResetRequest struct {
+	Action   string `json:"action"`
+	Password string `json:"password"`
+}
+
+// PutSecurity PUT /api/v1/users/:id/security —— reset_recovery 重新签发恢复码。
+// 密码重置仍走 POST /api/v1/users/:id/password（users POST），此处专注重签恢复码。
+func (h *ExtensionHandler) PutSecurity(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	userID, ok := parseUserPathID(w, r)
+	if !ok {
+		return
+	}
+	var in securityResetRequest
+	if !decodeAdminBody(w, r, &in) {
+		return
+	}
+	action := strings.TrimSpace(strings.ToLower(in.Action))
+	if action == "" {
+		action = "reset_recovery"
+	}
+	if action != "reset_recovery" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "action 仅支持 reset_recovery")
+		return
+	}
+	ch := h.change(r, claims, "admin.user.security.recovery", "security", "regenerate_recovery")
+	codes, err := h.store.RegenerateRecoveryCodes(r.Context(), claims.TenantID, userID, ch)
+	if err != nil {
+		writeExtensionError(w, err)
+		return
+	}
+	noStore(w)
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user_id":        userID,
+		"recovery_codes": codes,
+		"note":           "恢复码明文只返回一次，请立即安全转交用户",
+	})
+}
+
+// DeleteSecurity DELETE /api/v1/users/:id/security —— 清除谷歌验证与恢复码（同 ResetMFA）。
+func (h *ExtensionHandler) DeleteSecurity(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	userID, ok := parseUserPathID(w, r)
+	if !ok {
+		return
+	}
+	ch := h.change(r, claims, "admin.user.security.reset", "security", "reset_all")
 	if err := h.store.ResetMFA(r.Context(), claims.TenantID, userID, ch); err != nil {
 		writeExtensionError(w, err)
 		return

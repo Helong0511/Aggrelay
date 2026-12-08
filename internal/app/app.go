@@ -35,6 +35,7 @@ import (
 	"aggrelay/internal/fileretention"
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/idempotency"
+	"aggrelay/internal/modules/builtin"
 	"aggrelay/internal/notify"
 	"aggrelay/internal/ratelimit"
 	"aggrelay/internal/rbac"
@@ -104,6 +105,15 @@ func New(cfg *config.Config) (*App, error) {
 	}
 	logx.Infof("启动档位=%s 目标=%dC/%dMiB 功能集=%+v 适配器=%+v",
 		def.Name, def.Target.CPUCores, def.Target.MemoryMiB, features, adapters)
+
+	// 平台化：编译期模块注册与依赖校验。Features 仍控制路由裁剪；模块身份独立登记。
+	moduleRegistry, enabledModules, err := builtin.Build(features)
+	if err != nil {
+		return nil, err
+	}
+	logx.Infof("已注册模块 %d 个，运行时启用 %d 个: %v",
+		len(moduleRegistry.List()), len(enabledModules), enabledModules)
+	_ = moduleRegistry // 后续 Sprint 将用于装配与授权链
 
 	// 统一回滚：任何初始化失败按逆序释放已获得的资源，避免每处重复写关闭语句。
 	var closers []func() error
@@ -180,10 +190,6 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	loginHandler.WithTenantResolver(tenantStore)
-	createUserHandler, err := api.NewCreateUserHandler(userStore, recorder)
-	if err != nil {
-		return nil, err
-	}
 	// 用户列表是纯只读、无事务的查询，允许读副本的短暂复制延迟；其余用户读写仍走主库。
 	userListHandler, err := api.NewUserListHandler(user.NewPostgresStore(listDB))
 	if err != nil {
@@ -206,6 +212,11 @@ func New(cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	createUserHandler, err := api.NewCreateUserHandler(adminStore, recorder)
+	if err != nil {
+		return nil, err
+	}
+	createUserHandler.WithPolicyReloader(enforcer)
 	// 阶段 9：用户扩展（主体类型 / TOTP / 其它平台身份）与登录二步。
 	// 主密钥只从环境变量解析，TOTP 共享密钥以 AES-256-GCM 密文入库，挑战票据用独立派生密钥签名。
 	mfaCipher, err := userx.NewSecretCipher(cfg.Auth.JWTSecret())
@@ -226,6 +237,7 @@ func New(cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	challengeHandler.WithUsers(userStore)
 	loginHandler.WithMFA(extensionStore, challengeTickets)
 	registrationStore := registration.NewPostgresStore(sqlDB)
 	registrationHandler, err := api.NewRegistrationHandler(registrationStore, userStore, tenantStore, enforcer, recorder)
@@ -233,17 +245,21 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
-	// 限流器按适配器选择；Redis 版自带进程内降级与熔断，本地版完全不依赖 Redis。
+	// 限流器按适配器选择。登录/MFA 使用 Redis 时采用失败关闭，避免多实例 fallback 放大额度。
 	var loginLimiter ratelimit.Allowance
 	if adapters.Limiter == "local" || redisClient == nil {
 		loginLimiter, err = ratelimit.New(cfg.RateLimit.LoginPerSecond,
 			cfg.RateLimit.LoginBurst, cfg.RateLimit.MaxKeys)
+		if err != nil {
+			return nil, err
+		}
 	} else {
-		loginLimiter, err = ratelimit.NewRedis(redisClient, cfg.RateLimit.LoginPerSecond,
+		redisLimiter, err := ratelimit.NewRedis(redisClient, cfg.RateLimit.LoginPerSecond,
 			cfg.RateLimit.LoginBurst, cfg.RateLimit.MaxKeys, ratelimit.LoginKeyPrefix)
-	}
-	if err != nil {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+		loginLimiter = redisLimiter.WithFailureMode(ratelimit.FailureClosed)
 	}
 
 	idempotencyStore := idempotency.NewPostgresStore(sqlDB)
@@ -346,7 +362,7 @@ func New(cfg *config.Config) (*App, error) {
 
 	// 中间件链按功能复用，避免每组路由重复拼装。
 	authed := func(next http.HandlerFunc) http.HandlerFunc {
-		return limitAPI(auth.RequireAuthWithEvents(issuer, securityRecorder)(next))
+		return limitAPI(auth.RequireAuthWithSessionEvents(issuer, userStore, securityRecorder)(next))
 	}
 	permitted := func(path, method string, next http.HandlerFunc) http.HandlerFunc {
 		return authed(authz.RequirePermission(enforcer, recorder, path, method)(next))
@@ -359,11 +375,12 @@ func New(cfg *config.Config) (*App, error) {
 	routes := []rest.Route{
 		{Method: http.MethodGet, Path: "/healthz", Handler: httpx.Healthz},
 		{Method: http.MethodGet, Path: "/readyz", Handler: httpx.Readyz(checkers...)},
-		{Method: http.MethodGet, Path: "/metrics", Handler: promhttp.Handler().ServeHTTP},
+		{Method: http.MethodGet, Path: "/metrics",
+			Handler: httpx.PrivateNetworkOnly(promhttp.Handler().ServeHTTP)},
 		{Method: http.MethodPost, Path: "/api/v1/auth/login",
 			Handler: limitAPI(ratelimit.MiddlewareWithEvents(loginLimiter, ratelimit.ClientKey, securityRecorder)(loginHandler.Login))},
 		{Method: http.MethodGet, Path: "/api/v1/auth/me",
-			Handler: authed(api.MeWithPermissions(enforcer))},
+			Handler: authed(api.MeWithPermissions(enforcer, cfg.FileStorage.MaxUploadBytes))},
 		{Method: http.MethodGet, Path: "/api/v1/users",
 			Handler: permitted("/api/v1/users", http.MethodGet, userListHandler.List)},
 		{Method: http.MethodPost, Path: "/api/v1/users",
@@ -405,6 +422,9 @@ func New(cfg *config.Config) (*App, error) {
 			Handler: permitted("/api/v1/authz/roles", http.MethodPut, idempotent(adminHandler.SetUserRoles))},
 		{Method: http.MethodGet, Path: "/api/v1/audit-logs",
 			Handler: permitted("/api/v1/audit-logs", http.MethodGet, adminHandler.ListAudit)},
+		// ---- 平台化：模块目录（只读；授权/版本管理后续 Sprint）----
+		{Method: http.MethodGet, Path: "/api/v1/platform/modules",
+			Handler: permitted("/api/v1/platform/modules", http.MethodGet, api.NewPlatformModulesHandler(features).List)},
 		// ---- 阶段 9：用户主体类型、谷歌验证码与其它平台授权登录信息 ----
 		// 全部设置端点由 permitted() 强制授权；唯一公开的 challenge 端点只接受短期票据，
 		// 密码正确后不提前签发访问令牌。
@@ -428,6 +448,12 @@ func New(cfg *config.Config) (*App, error) {
 			Handler: permitted("/api/v1/user-mfa", http.MethodPut, idempotent(extensionHandler.SetMFAEnabled))},
 		{Method: http.MethodDelete, Path: "/api/v1/users/:id/mfa",
 			Handler: permitted("/api/v1/user-mfa", http.MethodDelete, idempotent(extensionHandler.ResetMFA))},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/security",
+			Handler: permitted("/api/v1/user-security", http.MethodGet, extensionHandler.GetSecurity)},
+		{Method: http.MethodPut, Path: "/api/v1/users/:id/security",
+			Handler: permitted("/api/v1/user-security", http.MethodPut, idempotent(extensionHandler.PutSecurity))},
+		{Method: http.MethodDelete, Path: "/api/v1/users/:id/security",
+			Handler: permitted("/api/v1/user-security", http.MethodDelete, idempotent(extensionHandler.DeleteSecurity))},
 		{Method: http.MethodGet, Path: "/api/v1/users/:id/external-identities",
 			Handler: permitted("/api/v1/user-external-identities", http.MethodGet, extensionHandler.ListExternalIdentities)},
 		{Method: http.MethodPost, Path: "/api/v1/users/:id/external-identities",
@@ -573,17 +599,26 @@ func New(cfg *config.Config) (*App, error) {
 			cleanupCtx = leaderCtx
 		}
 	}
+	policySyncCtx, stopPolicySync := context.WithCancel(context.Background())
 	var appCache closer
 	if cacheClose != nil {
 		appCache = resourceCloser(cacheClose)
 	}
 	application := &App{
-		cfg:         cfg,
-		server:      server,
-		cache:       appCache,
-		database:    resourceCloser(dbClose),
-		stopCleanup: stopCleanup,
+		cfg:      cfg,
+		server:   server,
+		cache:    appCache,
+		database: resourceCloser(dbClose),
+		stopCleanup: func() {
+			stopCleanup()
+			stopPolicySync()
+		},
 	}
+
+	// 授权版本同步必须在每个实例运行，不受后台任务领导权影响。
+	application.startBackground(policySyncCtx, func(ctx context.Context) {
+		enforcer.StartSyncLoop(ctx, authz.DefaultSyncInterval)
+	})
 
 	// 后台任务按功能集裁剪；L1 只保留幂等键与安全事件清理。
 	application.startBackground(cleanupCtx, func(ctx context.Context) {

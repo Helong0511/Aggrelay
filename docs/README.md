@@ -62,4 +62,4 @@
 
 代码、配置、接口、权限、数据结构和运维方式变化时，必须同步更新相关文档与测试。文件使用 UTF-8，内部链接必须指向真实文件，示例不得包含真实秘密。
 
-静态门禁共 G1～G17，统一由 `node --test tests/gates/*.test.mjs` 或 `make gates` 执行；新增门禁必须同步登记到[阶段门禁](standards/阶段门禁.md)与 `.github/workflows/quality.yml`。母版仓库禁止固化真实生产 IP、域名与凭据（G10-11），文档示例统一使用 RFC 5737 / RFC 2606 保留值。
+静态门禁共 G1～G18，统一由 `node --test tests/gates/*.test.mjs` 或 `make gates` 执行；新增门禁必须同步登记到[阶段门禁](standards/阶段门禁.md)与 `.github/workflows/quality.yml`。母版仓库禁止固化真实生产 IP、域名与凭据（G10-11），文档示例统一使用 RFC 5737 / RFC 2606 保留值。

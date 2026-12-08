@@ -4,9 +4,11 @@ package webhook
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"net/http"
 	"strconv"
 	"strings"
@@ -137,9 +139,12 @@ func (v *Verifier) Verify(method, path string, header http.Header, body []byte) 
 		return Meta{}, fmt.Errorf("%w: 时间戳超出允许窗口", ErrInvalidSignature)
 	}
 
+	// 版本写入签名时使用规范化十进制，避免 "1" / "01" 等表示漂移。
+	versionCanon := strconv.Itoa(version)
+
 	matched := false
 	for _, secret := range v.secrets {
-		expected := signPayload(secret, timestampRaw, method, path, eventID, eventType, versionRaw, nonce, body)
+		expected := signPayload(secret, timestampRaw, method, path, eventID, eventType, versionCanon, nonce, body)
 		if hmac.Equal(expected, provided) {
 			matched = true
 			break
@@ -159,30 +164,40 @@ func (v *Verifier) Verify(method, path string, header http.Header, body []byte) 
 }
 
 // Sign 生成签名头取值，供测试与对端联调参考；生产密钥不得出现在日志中。
-// 签名内容为 <timestamp>.<METHOD>.<path>.<event_id>.<event_type>.<event_version>.<nonce>.<body>。
+// 签名内容为长度前缀编码的各语义字段（含 event_type / event_version）与请求体，
+// 避免点号拼接导致字段边界歧义（例如 event_id/event_type 互相迁移）。
 func (v *Verifier) Sign(timestamp, method, path, eventID, eventType, eventVersion, nonce string, body []byte) string {
+	versionCanon := eventVersion
+	if n, err := strconv.Atoi(strings.TrimSpace(eventVersion)); err == nil {
+		versionCanon = strconv.Itoa(n)
+	}
 	return signaturePrefix + hex.EncodeToString(
-		signPayload(v.secrets[0], timestamp, method, path, eventID, eventType, eventVersion, nonce, body))
+		signPayload(v.secrets[0], timestamp, method, path, eventID, eventType, versionCanon, nonce, body))
 }
 
 func signPayload(secret []byte, timestamp, method, path, eventID, eventType, eventVersion, nonce string, body []byte) []byte {
 	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(timestamp))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write([]byte(method))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write([]byte(path))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write([]byte(eventID))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write([]byte(eventType))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write([]byte(eventVersion))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write([]byte(nonce))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write(body)
+	writeLenPrefixed(mac,
+		[]byte(timestamp),
+		[]byte(method),
+		[]byte(path),
+		[]byte(eventID),
+		[]byte(eventType),
+		[]byte(eventVersion),
+		[]byte(nonce),
+		body,
+	)
 	return mac.Sum(nil)
+}
+
+// writeLenPrefixed 以大端 uint32 长度前缀串联字段，保证字段边界唯一。
+func writeLenPrefixed(mac hash.Hash, parts ...[]byte) {
+	var lenBuf [4]byte
+	for _, part := range parts {
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(part)))
+		_, _ = mac.Write(lenBuf[:])
+		_, _ = mac.Write(part)
+	}
 }
 
 // SupportedVersion 判断事件版本是否受支持。当前仅支持版本 1。

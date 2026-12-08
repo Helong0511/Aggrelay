@@ -19,6 +19,11 @@ type TokenVerifier interface {
 	Verify(raw string, now time.Time) (*Claims, error)
 }
 
+// SessionChecker 用数据库事实校验用户、租户状态与安全纪元。
+type SessionChecker interface {
+	Check(ctx context.Context, tenantID, userID string, securityEpoch int64) error
+}
+
 type claimsKey struct{}
 
 // RequireAuth 校验 Authorization Bearer 令牌，失败统一返回 401。
@@ -29,6 +34,12 @@ func RequireAuth(verifier TokenVerifier) func(next http.HandlerFunc) http.Handle
 // RequireAuthWithEvents 在认证失败时写安全事件。recorder 为空时不写事件。
 // 事件只记录固定原因码，不记录令牌原文或校验器错误细节。
 func RequireAuthWithEvents(verifier TokenVerifier, recorder audit.SecurityRecorder) func(next http.HandlerFunc) http.HandlerFunc {
+	return RequireAuthWithSessionEvents(verifier, nil, recorder)
+}
+
+// RequireAuthWithSessionEvents 在 JWT 校验后继续核对数据库会话事实。
+// security_epoch 从 1 起，旧令牌缺少 sev 时解析为 0，会在此处立即失效。
+func RequireAuthWithSessionEvents(verifier TokenVerifier, checker SessionChecker, recorder audit.SecurityRecorder) func(next http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			raw, ok := bearerToken(r.Header.Get("Authorization"))
@@ -47,6 +58,15 @@ func RequireAuthWithEvents(verifier TokenVerifier, recorder audit.SecurityRecord
 				recordAuthFailure(r, recorder, "invalid_token")
 				writeUnauthorized(w)
 				return
+			}
+			if checker != nil {
+				if err := checker.Check(r.Context(), claims.TenantID, claims.UserID, claims.SecurityEpoch); err != nil {
+					logx.WithContext(r.Context()).Infof("认证失败: 会话状态已失效: %v", err)
+					metrics.AuthFailure("invalid_session")
+					recordAuthFailure(r, recorder, "invalid_session")
+					writeUnauthorized(w)
+					return
+				}
 			}
 			next(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims)))
 		}

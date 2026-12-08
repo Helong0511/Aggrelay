@@ -8,7 +8,7 @@ Aggrelay 是面向 4 核 CPU、8GB 内存、100GB 磁盘单机设计的 Go Web �
 
 - 全项目禁止使用 Docker、Docker Compose 或容器作为运行前提。
 - 单机架构存在单点故障，不承诺自动高可用、零停机或无损容灾。
-- 生产部署根目录固定为 `/data/Aggrelay`：二进制、文件存储与备份位于该目录，配置、秘密与证书位于 `/etc/aggrelay`，日志位于 `/var/log/aggrelay`；`/data` 必须是已挂载的数据盘。
+- 生产部署根目录固定为 `/data/Aggrelay`：二进制、文件存储、备份与**全部项目日志**位于该目录；配置、秘密与证书位于 `/etc/aggrelay`。日志统一在 `/data/Aggrelay/logs/` 下按类别分目录（`app` / `nginx` / `redis` / `postgres` / `pgbouncer` / `backup` / `audit` / `migrate`）；`/data` 必须是已挂载的数据盘。查看方法见[生产部署指南 · 日志](docs/deployment/生产部署指南.md#174-日志位置与查看方法)。
 
 ## 四档母版（Profile）
 
@@ -96,7 +96,7 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/check-env.ps1
-node --test tests/gates/*.test.mjs   # G1～G17 全量静态门禁
+node --test tests/gates/*.test.mjs   # G1～G18 全量静态门禁
 go build ./...
 go vet ./...
 go test ./...

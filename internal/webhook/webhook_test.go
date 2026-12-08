@@ -99,6 +99,46 @@ func TestVerifyRejectsTamperedEventTypeOrVersion(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsFieldBoundaryMigration(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+
+	// 点号拼接时，以下两组字段会生成相同 canonical 串，长度前缀必须区分。
+	originalID, originalType := "evt.payment", "succeeded"
+	migratedID, migratedType := "evt", "payment.succeeded"
+
+	sig := v.Sign(timestamp, testMethod, testPath, originalID, originalType, "1", "nonce-abcdefgh", body)
+	header := http.Header{}
+	header.Set(HeaderEventID, migratedID)
+	header.Set(HeaderEventType, migratedType)
+	header.Set(HeaderEventVersion, "1")
+	header.Set(HeaderTimestamp, timestamp)
+	header.Set(HeaderNonce, "nonce-abcdefgh")
+	header.Set(HeaderSignature, sig)
+
+	if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("字段边界迁移应返回签名错误, got %v", err)
+	}
+
+	header.Set(HeaderEventID, originalID)
+	header.Set(HeaderEventType, originalType)
+	if _, err := v.Verify(testMethod, testPath, header, body); err != nil {
+		t.Fatalf("原始字段组合应通过: %v", err)
+	}
+}
+
+func TestVerifyNormalizesVersionRepresentation(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	header := signedHeader(v, timestamp, body)
+	// "1" 与规范化整数一致；旧点号签名或其它协议不得通过。
+	if _, err := v.Verify(testMethod, testPath, header, body); err != nil {
+		t.Fatalf("规范化版本签名应通过: %v", err)
+	}
+}
+
 func TestVerifyRejectsStaleTimestamp(t *testing.T) {
 	v := newTestVerifier(t)
 	body := []byte(`{"id":"evt-1001"}`)

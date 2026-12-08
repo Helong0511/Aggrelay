@@ -18,6 +18,9 @@ func TestVerifyLoginMFARejectsPreviouslyUsedDistinctJTI(t *testing.T) {
 	store := NewStore(db, nil)
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT status FROM users").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("active"))
 	mock.ExpectQuery("SELECT COALESCE").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"secret", "pending", "pending_at", "enabled", "failed", "locked",
@@ -47,6 +50,9 @@ func TestVerifyLoginMFARecordsJTIBeforeCommit(t *testing.T) {
 	store := NewStore(db, nil)
 
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT status FROM users").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("active"))
 	mock.ExpectQuery("SELECT COALESCE").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"secret", "pending", "pending_at", "enabled", "failed", "locked",

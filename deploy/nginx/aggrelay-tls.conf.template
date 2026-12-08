@@ -37,8 +37,8 @@ server {
     client_body_timeout 60s;
     send_timeout 60s;
 
-    access_log /var/log/nginx/aggrelay_tls_access.log aggrelay_tls;
-    error_log /var/log/nginx/aggrelay_tls_error.log warn;
+    access_log /data/Aggrelay/logs/nginx/tls_access.log aggrelay_tls;
+    error_log /data/Aggrelay/logs/nginx/tls_error.log warn;
 
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;

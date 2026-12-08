@@ -293,7 +293,7 @@ type approveRequest struct {
 	Role string `json:"role"`
 }
 
-// Approve 审批通过注册申请并创建账号，默认绑定 member 角色。
+// Approve 审批通过注册申请并创建账号，默认绑定 customer（客户）角色。
 func (h *RegistrationHandler) Approve(w http.ResponseWriter, r *http.Request) {
 	claims, ok := authzClaims(w, r)
 	if !ok {
@@ -310,10 +310,14 @@ func (h *RegistrationHandler) Approve(w http.ResponseWriter, r *http.Request) {
 	}
 	role, ok := authz.NormalizeRole(req.Role)
 	if req.Role == "" {
-		role, ok = "member", true
+		role, ok = authz.RoleCustomer, true
 	}
-	if !ok || (role != "member" && role != "viewer") {
-		writeError(w, http.StatusBadRequest, "invalid_request", "role 仅支持 member 或 viewer")
+	// 注册审批不得直接赋予超级管理员；其余内置业务角色可选。
+	allowed := role == authz.RoleCustomer || role == authz.RoleAgent ||
+		role == authz.RoleOperator || role == authz.RoleFinance ||
+		role == authz.RoleOperations || role == authz.RoleManager
+	if !ok || !allowed {
+		writeError(w, http.StatusBadRequest, "invalid_request", "role 仅支持 客户/代理/操作员/财务/营运/管理员")
 		return
 	}
 

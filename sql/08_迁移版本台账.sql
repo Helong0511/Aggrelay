@@ -3,12 +3,12 @@
 -- 目标 PostgreSQL 16 / UTF-8。
 --
 -- 为什么必须回填：aggrelay-migrate 以 schema_migrations.version + checksum 判断迁移是否已应用。
---   若用本全量基线建库却不回填台账，后续执行 aggrelay-migrate 会重放 0001~0020；
+--   若用本全量基线建库却不回填台账，后续执行 aggrelay-migrate 会重放 0001~0024；
 --   虽然全部语句幂等，但会因「同一版本重复执行」掩盖真实升级路径。
 --   回填的 checksum 必须与 deploy/migrations/*.sql 完全一致，G17 门禁会实时比对。
 --
 -- 注意：schema_migrations 表由 internal/migrate/migrate.go 的 createTableSQL 建立，
---       本基线在 02_create_tables.sql 中以完全相同的定义创建，避免产生第二套结构。
+--       本基线在 02_创建表结构.sql 中以完全相同的定义创建，避免产生第二套结构。
 -- ============================================================================
 
 BEGIN;
@@ -32,7 +32,11 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0017_admin_policy_baseline', '855bf6e843be1b09a9eaf139e6441ade2e2ee45f04008d0c976a88c902e62710'),
     ('0018_user_extensions', '9d026952fa83de2eca26d6dba6816130f1a880adcd71a8ef0a4e601860accaf6'),
     ('0019_user_extension_policy_baseline', '101c787895f008f190d533a06571666d77bc85f8c9923df3ec0f86df57a5254f'),
-    ('0020_mfa_challenge_jtis', '0db6cf96397d1ac4c2deea9c5e31305d05896eb55e1d999e7b71141c6122b579')
+    ('0020_mfa_challenge_jtis', '0db6cf96397d1ac4c2deea9c5e31305d05896eb55e1d999e7b71141c6122b579'),
+    ('0021_casbin_policy_version', '0bdf9445c43b029e9e2281c51daeefdf9705e4bbd420bffc5fa5217c3c1aeff1'),
+    ('0022_user_security_epoch', 'c9e3d625fedb830ee28bd6c7949ddb0d27b211485711fba94ea4463fed06b7a2'),
+    ('0023_platform_module_catalog', '512d74fc4e13d65c6a930ce42aea3de5a622fca40515eef12ce8390d39413788'),
+    ('0024_role_model_super_admin', '25a9c46413509209dfbf78b8f718f56e70000db229a3c94310b95de153fddfbc')
 ON CONFLICT (version) DO UPDATE
 SET checksum = EXCLUDED.checksum
 WHERE schema_migrations.checksum <> EXCLUDED.checksum;

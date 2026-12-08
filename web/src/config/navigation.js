@@ -11,7 +11,8 @@
 export const NAV_GROUPS = [
   { key: 'groupWorkspace', order: 10 },
   { key: 'groupBusiness', order: 20 },
-  { key: 'groupAccess', order: 30 }
+  { key: 'groupAccess', order: 30 },
+  { key: 'groupPlatform', order: 40 }
 ]
 
 export const NAV_ITEMS = [
@@ -21,7 +22,7 @@ export const NAV_ITEMS = [
   { path: '/notifications', labelKey: 'notifications', icon: 'Bell', group: 'groupBusiness', component: 'Notifications', order: 40 },
   {
     path: '/users', labelKey: 'users', icon: 'User', group: 'groupAccess', component: 'Users', order: 50,
-    permission: { object: '/api/v1/users', action: 'POST' }
+    permission: { object: '/api/v1/users', action: 'GET' }
   },
   {
     path: '/roles', labelKey: 'roles', icon: 'UserFilled', group: 'groupAccess', component: 'Roles', order: 55,
@@ -34,6 +35,10 @@ export const NAV_ITEMS = [
   {
     path: '/audit', labelKey: 'auditLogs', icon: 'Document', group: 'groupAccess', component: 'Audit', order: 70,
     permission: { object: '/api/v1/audit-logs', action: 'GET' }
+  },
+  {
+    path: '/modules', labelKey: 'platformModules', icon: 'Grid', group: 'groupPlatform', component: 'PlatformModules', order: 80,
+    permission: { object: '/api/v1/platform/modules', action: 'GET' }
   }
 ]
 

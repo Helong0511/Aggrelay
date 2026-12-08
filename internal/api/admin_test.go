@@ -49,6 +49,9 @@ func (f *fakeAdminStore) GetUser(context.Context, string, string) (*rbac.UserSet
 func (f *fakeAdminStore) UpdateUser(context.Context, string, string, rbac.UserInput, rbac.Change) (*rbac.UserSettings, error) {
 	return &rbac.UserSettings{}, nil
 }
+func (f *fakeAdminStore) UpdateUserWithRoles(context.Context, string, string, rbac.UserInput, []string, rbac.Change) (*rbac.UserSettings, error) {
+	return &rbac.UserSettings{}, nil
+}
 func (f *fakeAdminStore) SetPassword(context.Context, string, string, string, rbac.Change) error {
 	return nil
 }

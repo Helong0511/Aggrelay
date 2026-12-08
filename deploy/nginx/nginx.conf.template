@@ -19,8 +19,8 @@ http {
     # 不记录查询字符串，降低 token 和个人信息进入访问日志的风险。
     log_format main '$remote_addr - [$time_local] "$request_method $uri $server_protocol" '
                     '$status $body_bytes_sent "$http_user_agent"';
-    access_log /var/log/nginx/aggrelay_access.log main;
-    error_log /var/log/nginx/aggrelay_error.log warn;
+    access_log /data/Aggrelay/logs/nginx/access.log main;
+    error_log /data/Aggrelay/logs/nginx/error.log warn;
 
     # 生产 HTTPS 入口模板安装在 conf.d 下，本文件不重复定义公网监听。
     include /etc/nginx/conf.d/*.conf;

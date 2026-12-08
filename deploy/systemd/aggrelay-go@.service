@@ -51,10 +51,10 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0077
 RuntimeDirectory=aggrelay-%i
-LogsDirectory=aggrelay
-ReadWritePaths=/data/Aggrelay /var/log/aggrelay
-StandardOutput=journal
-StandardError=journal
+# 多实例共用 logs/app，文件名靠 SyslogIdentifier / 业务日志区分；部署根已覆盖写入。
+ReadWritePaths=/data/Aggrelay
+StandardOutput=append:/data/Aggrelay/logs/app/service-%i.stdout.log
+StandardError=append:/data/Aggrelay/logs/app/service-%i.stderr.log
 SyslogIdentifier=aggrelay-%i
 
 [Install]

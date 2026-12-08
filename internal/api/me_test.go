@@ -63,6 +63,24 @@ func TestMeReturnsClaims(t *testing.T) {
 	}
 }
 
+func TestMeWithPermissionsReturnsUploadLimit(t *testing.T) {
+	claims := &auth.Claims{TenantID: testTenantID, UserID: "user-1"}
+	handler := auth.RequireAuth(fixedVerifier{claims: claims})(
+		MeWithPermissions(nil, 123456789))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+	handler(recorder, request)
+
+	var body map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应不是合法 JSON: %v", err)
+	}
+	if body["max_upload_bytes"] != float64(123456789) {
+		t.Fatalf("上传上限未注入 /auth/me: %+v", body)
+	}
+}
+
 func TestMeRejectsInvalidToken(t *testing.T) {
 	handler := auth.RequireAuth(fixedVerifier{err: errors.New("签名不匹配")})(Me)
 

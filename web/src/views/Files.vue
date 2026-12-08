@@ -82,8 +82,12 @@ const auth = useAuthStore()
 const canUpload = computed(() => auth.can('/api/v1/files', 'POST'))
 const canDelete = computed(() => auth.can('/api/v1/files', 'DELETE'))
 
-// 与后端 FileStorage.MaxUploadBytes 及 Nginx client_max_body_size 一致。
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+// 后端配置是唯一事实源；旧会话尚未刷新 /auth/me 时回退到 100 MiB。
+const DEFAULT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+const maxUploadBytes = computed(() => {
+  const value = Number(auth.user?.max_upload_bytes)
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_MAX_UPLOAD_BYTES
+})
 
 const loading = ref(false)
 const uploading = ref(false)
@@ -106,8 +110,10 @@ function fmtSize(b) {
 }
 
 function beforeUpload(file) {
-  if (file.size > MAX_UPLOAD_BYTES) {
-    notify.error(t('文件超过 100MB 上限（当前 {p0}），请压缩后重试', { p0: fmtSize(file.size) }))
+  if (file.size > maxUploadBytes.value) {
+    notify.error(t('文件超过 {p0} 上限（当前 {p1}），请压缩后重试', {
+      p0: fmtSize(maxUploadBytes.value), p1: fmtSize(file.size)
+    }))
     return false
   }
   uploading.value = true

@@ -7,7 +7,7 @@ listen_addr = 127.0.0.1
 listen_port = 6432
 unix_socket_dir = /run/pgbouncer
 pidfile = /run/pgbouncer/pgbouncer.pid
-logfile = /var/log/pgbouncer/pgbouncer.log
+logfile = /data/Aggrelay/logs/pgbouncer/pgbouncer.log
 
 pool_mode = transaction
 max_client_conn = 800

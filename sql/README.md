@@ -3,7 +3,7 @@
 > 适用版本：PostgreSQL 16，字符集 UTF-8，数据库时区 UTC。
 > 状态：**已验证** —— G17 静态门禁 131/131 通过；已在真实 PostgreSQL 16.16 独立临时库执行 `install.sql` + `verify.sql`（含幂等重跑），
 > 并用 `aggrelay-migrate` 实跑确认「0 应用 / 18 跳过」。完整证据见[全量数据库基线综合验证](../docs/reports/verification/20261207-全量数据库基线验证.md)；测试服务器部署与端到端验证见[用户扩展能力综合验证](../docs/reports/verification/20261207-用户扩展能力综合验证.md)。
-> 事实源唯一：本目录全部 DDL/DML 由 `deploy/migrations/0001~0019` 与 `internal/migrate/migrate.go` 推导或逐字提取，由 **G17 门禁**实时比对，禁止形成第二套 schema 事实源。
+> 事实源唯一：本目录全部 DDL/DML 由 `deploy/migrations/0001~0024` 与 `internal/migrate/migrate.go` 推导或逐字提取，由 **G17 门禁**实时比对，禁止形成第二套 schema 事实源。
 > 母版仓库不固化真实 IP、域名、口令与私钥；示例一律使用 RFC 5737 / RFC 2606 保留值。
 
 ---
@@ -14,9 +14,9 @@
 
 | 缺口 | 增量迁移的现状 | `sql/` 基线怎么补 |
 | --- | --- | --- |
-| 没有建库语句 | 0001 假定库已存在；`CREATE ROLE` / `CREATE DATABASE` 只在部署指南正文里 | `01_create_database.sql` 给出完整实例级 DDL |
-| 结构分散在 18 个历史文件 | 0007 先建 `files_status_check('active')` 再改成 `('active','deleted')`；0016 补 17 列；0018 再补 4 列 | `02_create_tables.sql` 合并为**最终态**的 23 张表 |
-| 全新空库没有租户 | 0013 只从 `users` 回填租户；空库 `tenants` 为 0 行，0014/0017/0019 的租户维度策略也随之为空 | `07_seed_data.sql` 显式插入首个租户，使角色与 admin 策略开箱即用 |
+| 没有建库语句 | 0001 假定库已存在；`CREATE ROLE` / `CREATE DATABASE` 只在部署指南正文里 | `01_创建数据库.sql` 给出完整实例级 DDL |
+| 结构分散在历史迁移文件 | 0007 先建 `files_status_check('active')` 再改成 `('active','deleted')`；0016 补 17 列；0018 再补 4 列；0021 增加策略版本单行表；0022 增加用户安全纪元 | `02_创建表结构.sql` 合并为**最终态**的 28 张表 |
+| 全新空库没有租户 | 0013 只从 `users` 回填租户；空库 `tenants` 为 0 行，0014/0017/0019 的租户维度策略也随之为空 | `07_初始化数据.sql` 显式插入首个租户，使角色与 admin 策略开箱即用 |
 | 没有验收脚本 | 迁移执行成功 ≠ 结构正确 | `verify.sql` 用 `RAISE EXCEPTION` 做断言，可直接接入 CI |
 
 两条安装路径的关系：
@@ -27,7 +27,7 @@ deploy/migrations/*.sql  ──(事实源)──>  sql/*.sql  ──(G17 门禁�
         └── 已有库升级用 aggrelay-migrate   └── 全新标准安装用 install.sql
 ```
 
-基线与迁移的**结构完全一致**，唯一差别是初始化数据（首个租户行）。差异原因与影响在 `07_seed_data.sql` 文件头与本文 §11 明确写出。
+基线与迁移的**结构完全一致**，唯一差别是初始化数据（首个租户行）。差异原因与影响在 `07_初始化数据.sql` 文件头与本文 §11 明确写出。
 
 ---
 
@@ -36,15 +36,16 @@ deploy/migrations/*.sql  ──(事实源)──>  sql/*.sql  ──(G17 门禁�
 | 序 | 文件 | 内容 | 对象数 |
 | --- | --- | --- | --- |
 | — | `README.md` | 本说明文档（含 SQL 语句与创建方法） | — |
-| 1 | `01_create_database.sql` | `CREATE ROLE` / `CREATE DATABASE` / `ALTER DATABASE` / `REVOKE` / `GRANT` | 1 角色 + 1 库 |
-| 2 | `02_create_tables.sql` | 23 张表的完整字段、主键、唯一、表内 CHECK、表/列注释 | 23 表 |
-| 3 | `03_create_constraints.sql` | 外键、CHECK、域约束（迁移中 `ALTER TABLE ADD CONSTRAINT` 的部分） | 23 约束 |
-| 4 | `04_create_indexes.sql` | 唯一 / 部分 / 表达式 / 复合键集分页 / GIN 索引 | 47 索引 |
-| 5 | `05_create_functions_triggers.sql` | 触发器函数 + 11 个 `BEFORE UPDATE` 数据库事件 | 1 函数 + 11 触发器 |
-| 6 | `06_create_views.sql` | 脱敏只读视图 | 6 视图 |
-| 7 | `07_seed_data.sql` | 租户 / 角色 / 功能点 / provider / Casbin 策略基线 | 1 租户 + 6 角色 + 40 功能点 + 6 provider + 66 p 规则/租户 |
-| 8 | `08_migration_ledger.sql` | `schema_migrations` 版本与 SHA-256 台账 | 18 行 |
-| — | `install.sql` | 一键安装，用 `\ir` 按序包含 02→08 | — |
+| 1 | `01_创建数据库.sql` | `CREATE ROLE` / `CREATE DATABASE` / `ALTER DATABASE` / `REVOKE` / `GRANT` | 1 角色 + 1 库 |
+| 2 | `02_创建表结构.sql` | 28 张表的完整字段、主键、唯一、表内 CHECK、表/列注释 | 28 表 |
+| 3 | `03_创建约束.sql` | 外键、CHECK、域约束（迁移中 `ALTER TABLE ADD CONSTRAINT` 的部分） | 24 约束 |
+| 4 | `04_创建索引.sql` | 唯一 / 部分 / 表达式 / 复合键集分页 / GIN 索引 | 48 索引 |
+| 5 | `05_创建函数与触发器.sql` | 触发器函数 + 11 个 `BEFORE UPDATE` 数据库事件 | 1 函数 + 11 触发器 |
+| 6 | `06_创建脱敏视图.sql` | 脱敏只读视图 | 6 视图 |
+| 7 | `07_初始化数据.sql` | 租户 / 七角色（含超级管理员角色）/ 功能点 / provider / Casbin 策略基线 | 1 租户 + 7 角色 + 44 功能点 + 6 provider + ≥80 p 规则/租户 |
+| 8 | `08_迁移版本台账.sql` | `schema_migrations` 版本与 SHA-256 台账 | 23 行 |
+| 9 | `09_创建超级管理员.sql` | **创建首个超级管理员账号**（可选）：校验 admin 角色 + 注入 Argon2id 哈希后写 users/g 绑定 | 1 账号（可选） |
+| — | `install.sql` | 一键安装，用 `\ir` 按序包含 02→08（不含 09，避免验收时空库非空） | — |
 | — | `verify.sql` | 安装后结构 / 数据 / 脱敏 / 约束生效断言 | — |
 
 `install.sql` 与 `verify.sql` 使用 psql 元命令（`\ir`、`\if`、`\gset`、`\echo`），**必须用 `psql -f` 执行**，不能用 Go 的 `db.Exec` 或图形客户端的「执行 SQL 文本」直接贴入。
@@ -77,7 +78,7 @@ sudo -u postgres psql -d postgres \
   -v db_user=aggrelay_api \
   -v db_name=aggrelay \
   -v db_password="$AGGRELAY_BOOT_PW" \
-  -f sql/01_create_database.sql
+  -f sql/01_创建数据库.sql
 ```
 
 该文件中的核心 SQL（完整版见文件，变量由 `-v` 注入）：
@@ -99,7 +100,7 @@ REVOKE ALL ON DATABASE aggrelay FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE aggrelay TO aggrelay_api;
 ```
 
-> `CREATE DATABASE` 不能在事务块内运行，所以 `01_create_database.sql` 刻意不含 `BEGIN/COMMIT`；其余文件都自带事务。
+> `CREATE DATABASE` 不能在事务块内运行，所以 `01_创建数据库.sql` 刻意不含 `BEGIN/COMMIT`；其余文件都自带事务。
 > 文件内置空口令保护：`SELECT CASE WHEN length(:'db_password') >= 16 THEN 'TRUE' ELSE 'FALSE' END AS password_ok \gset` + `\if :password_ok ... \quit 1`。
 
 **Step 2｜建全部对象 + 初始化数据**（应用角色，连到业务库）
@@ -117,9 +118,9 @@ psql -h 127.0.0.1 -p 5432 -U aggrelay_api -d aggrelay \
 `install.sql` 会先拒绝在 `postgres` / `template0` / `template1` 里执行，再按序包含：
 
 ```
-02_create_tables.sql → 03_create_constraints.sql → 04_create_indexes.sql
-→ 05_create_functions_triggers.sql → 06_create_views.sql
-→ 07_seed_data.sql → 08_migration_ledger.sql
+02_创建表结构.sql → 03_创建约束.sql → 04_创建索引.sql
+→ 05_创建函数与触发器.sql → 06_创建脱敏视图.sql
+→ 07_初始化数据.sql → 08_迁移版本台账.sql
 ```
 
 **Step 3｜结构验收（必做）**
@@ -146,7 +147,7 @@ printf '%s\n' '<管理员强口令>' | ./aggrelay-bootstrap \
 
 **Step 5｜配置应用并启动**
 
-`configs/aggrelay-api.yaml` 的 `Database` 段与 `01_create_database.sql` 的变量一一对应：
+`configs/aggrelay-api.yaml` 的 `Database` 段与 `01_创建数据库.sql` 的变量一一对应：
 
 ```yaml
 Database:
@@ -181,13 +182,13 @@ Database:
 
 2. 迁移会在 `schema_migrations` 写入版本与 SHA-256。**已应用迁移文件禁止改写**；新增基线必须另开迁移并用 `ON CONFLICT DO NOTHING`。若进程外直接写 `casbin_rule`（迁移 / bootstrap），运行中 API 的内存策略不会同步，正确顺序是 **迁移 → 重启 API → 再验证**。
 
-用全量基线安装的库已经回填了 18 个版本的台账与正确 checksum，`aggrelay-migrate` 会全部跳过，不会重放历史迁移。
+用全量基线安装的库已经回填了 20 个版本的台账与正确 checksum，`aggrelay-migrate` 会全部跳过，不会重放历史迁移。
 
 ---
 
 ## 5. 数据库、角色与连接：SQL 说明
 
-`01_create_database.sql` 的完整语句（变量形式）与逐项含义：
+`01_创建数据库.sql` 的完整语句（变量形式）与逐项含义：
 
 | 语句 | 作用 | 注意 |
 | --- | --- | --- |
@@ -202,9 +203,9 @@ Database:
 
 ---
 
-## 6. 表与字段（23 张）
+## 6. 表与字段（28 张）
 
-`02_create_tables.sql` 按下列分组给出完整 `CREATE TABLE`；下面列出分组与关键字段，完整字段类型/默认值/约束见文件本身。
+`02_创建表结构.sql` 按下列分组给出完整 `CREATE TABLE`；下面列出分组与关键字段，完整字段类型/默认值/约束见文件本身。
 
 | 分组 | 表 | 关键字段 |
 | --- | --- | --- |
@@ -251,13 +252,13 @@ CREATE TABLE IF NOT EXISTS users (
 
 **领域约定（`users.subject_type`）**：「用户 / 管理员 / 财务 / 营运 / 操作员」只是**平台用户的角色**（`admin` / `finance` / `operations` / `operator` 在 `roles` 表里）；「代理 / 客户 / 下游」是**其它类型的用户**，与平台用户一样统统归 `users` 管理，共用同一套认证授权链路。区分维度只有 `subject_type`，不新建账号表、不建租户、不建独立登录体系。角色只描述「能做什么」，主体类型描述「是谁」。
 
-> `02_create_tables.sql` 还用 `COMMENT ON TABLE / COLUMN` 把这套约定写进数据库字典，DBA 直接 `\d+ users` 即可看到。
+> `02_创建表结构.sql` 还用 `COMMENT ON TABLE / COLUMN` 把这套约定写进数据库字典，DBA 直接 `\d+ users` 即可看到。
 
 ---
 
 ## 7. 索引（48 个）
 
-`04_create_indexes.sql` 中的 47 条语句**逐字取自迁移**，按迁移顺序排列。分类与设计口径：
+`04_创建索引.sql` 中的 48 条语句**逐字取自迁移**，按迁移顺序排列。分类与设计口径：
 
 | 类型 | 例子 | 解决问题 |
 | --- | --- | --- |
@@ -281,7 +282,7 @@ CREATE INDEX IF NOT EXISTS users_profile_gin_idx
 
 ## 8. 约束
 
-约束分两处：`02_create_tables.sql` 放表内主键 / 唯一 / CHECK，`03_create_constraints.sql` 放迁移中以 `ALTER TABLE ... ADD CONSTRAINT` 追加的 **24 个具名约束**与跨表外键。
+约束分两处：`02_创建表结构.sql` 放表内主键 / 唯一 / CHECK，`03_创建约束.sql` 放迁移中以 `ALTER TABLE ... ADD CONSTRAINT` 追加的 **24 个具名约束**与跨表外键。
 
 | 类别 | 代表语句 |
 | --- | --- |
@@ -294,7 +295,7 @@ CREATE INDEX IF NOT EXISTS users_profile_gin_idx
 | provider 外键 | `user_external_provider_fk → external_identity_providers(name) ON DELETE RESTRICT`，杜绝幽灵平台绑定 |
 | 策略列约定 | `casbin_rule_domain_check`：p 规则租户在 `v1`，g 规则租户在 `v2` |
 
-**关于 `NOT VALID`**：迁移对部分约束使用 `NOT VALID`，只是为兼容已有历史数据。本基线面向全新空库，没有历史行，因此 `03_create_constraints.sql` 直接建立**完全生效**的约束（`pg_constraint.convalidated = true`），`verify.sql` 会断言不存在未校验约束。两者对新写入的约束语义相同。
+**关于 `NOT VALID`**：迁移对部分约束使用 `NOT VALID`，只是为兼容已有历史数据。本基线面向全新空库，没有历史行，因此 `03_创建约束.sql` 直接建立**完全生效**的约束（`pg_constraint.convalidated = true`），`verify.sql` 会断言不存在未校验约束。两者对新写入的约束语义相同。
 
 **刻意不新增的约束**：不给 `tenant_id` 加指向 `tenants` 的外键（迁移中没有），租户隔离由应用层查询条件强制；不启用 RLS、不加分区、不加迁移中不存在的列。这是保持"同一套结构"的底线。
 
@@ -306,7 +307,7 @@ CREATE INDEX IF NOT EXISTS users_profile_gin_idx
 
 ### 9.1 实际启用：11 个 DML 事件（`BEFORE UPDATE`）
 
-`05_create_functions_triggers.sql` 建立唯一函数并挂载到 11 张带 `updated_at` 的表：
+`05_创建函数与触发器.sql` 建立唯一函数并挂载到 11 张带 `updated_at` 的表：
 
 ```sql
 CREATE OR REPLACE FUNCTION aggrelay_set_updated_at()
@@ -343,7 +344,7 @@ $$;
 
 ### 9.2 DDL 事件触发器：模板，母版默认不启用
 
-PostgreSQL 支持 `CREATE EVENT TRIGGER` 监听 `ddl_command_start` / `ddl_command_end`，可把「谁改了表结构」写入审计表。母版迁移里没有这套对象，因此 `05_create_functions_triggers.sql` 文末给出的是**注释模板**（`ddl_audit` 表 + `aggrelay_log_ddl()` + `CREATE EVENT TRIGGER`），派生平台启用前必须另开迁移、另建审计表并重跑门禁。
+PostgreSQL 支持 `CREATE EVENT TRIGGER` 监听 `ddl_command_start` / `ddl_command_end`，可把「谁改了表结构」写入审计表。母版迁移里没有这套对象，因此 `05_创建函数与触发器.sql` 文末给出的是**注释模板**（`ddl_audit` 表 + `aggrelay_log_ddl()` + `CREATE EVENT TRIGGER`），派生平台启用前必须另开迁移、另建审计表并重跑门禁。
 
 ### 9.3 定时任务：PostgreSQL 没有 MySQL 的 `CREATE EVENT`
 
@@ -357,7 +358,7 @@ PostgreSQL 支持 `CREATE EVENT TRIGGER` 监听 `ddl_command_start` / `ddl_comma
 | `internal/fileretention/retention.go` | 文件逻辑删除保留期与对象清理 |
 | `internal/upload/cleanup.go` | 过期上传会话清理 |
 
-`05_create_functions_triggers.sql` 也给出 `pg_cron` 注释模板，并明确警告：启用会造成与 Worker 的「双写清理」，必须先停用对应 Worker。大表按月建分区的定时事件同理，模板见 `deploy/migrations/0015_partitioning_template.sql.example`（`.sql.example` 不会被迁移执行器扫描）。
+`05_创建函数与触发器.sql` 也给出 `pg_cron` 注释模板，并明确警告：启用会造成与 Worker 的「双写清理」，必须先停用对应 Worker。大表按月建分区的定时事件同理，模板见 `deploy/migrations/0015_partitioning_template.sql.example`（`.sql.example` 不会被迁移执行器扫描）。
 
 ### 9.4 业务事件表
 
@@ -367,7 +368,7 @@ PostgreSQL 支持 `CREATE EVENT TRIGGER` 监听 `ddl_command_start` / `ddl_comma
 
 ## 10. 只读脱敏视图（6 个）
 
-`06_create_views.sql` 逐字取自 0016 / 0018：
+`06_创建脱敏视图.sql` 逐字取自 0016 / 0018：
 
 | 视图 | 用途 | 脱敏要点 |
 | --- | --- | --- |
@@ -400,7 +401,7 @@ FROM user_mfa;
 
 ## 11. 初始化数据
 
-`07_seed_data.sql` 用 psql 变量注入首个租户，随后所有 INSERT 语句逐字取自迁移：
+`07_初始化数据.sql` 用 psql 变量注入首个租户，随后所有 INSERT 语句逐字取自迁移：
 
 ```sql
 \if :{?tenant_id}
@@ -416,12 +417,12 @@ ON CONFLICT DO NOTHING;
 | 数据 | 条数 | 来源 | 说明 |
 | --- | --- | --- | --- |
 | 租户 | 1（可覆盖） | 基线补齐 | 迁移路径空库不会自动生成 |
-| 角色元数据 | 6 / 租户 | 0016（admin/member/viewer）+ 0018（finance/operations/operator） | 后三个是平台用户角色，不是用户类型 |
-| 功能点清单 | 40 | 0016（30）+ 0018（10） | 与 `app.go permitted()`、前端 `permission-catalog.js`、bootstrap 四处同源 |
+| 角色元数据 | 7 / 租户 | 0024 定稿：admin=超级管理员、manager、finance、operations、operator、agent、customer | 代理/客户是角色；主体类型仍用 subject_type |
+| 功能点清单 | 44 | 0016（30）+ 0018（10）+ 0023（1）+ 0024（3 user-security） | 与 `app.go permitted()`、前端 `permission-catalog.js`、bootstrap 四处同源 |
 | provider 目录 | 6 | 0018 | 端点使用 `example.com` 保留示例域，真实地址由配置注入 |
-| p 策略 | 66 / 租户 | 0014（34）+ 0017（10）+ 0019（22） | admin 41、member 9、viewer 4、三个平台角色各 4 |
+| p 策略 | ≥80 / 租户 | 0014/0017/0019/0023/0024 合并基线 | admin 含 user-security；manager/业务/下游分档 |
 
-策略插入保持迁移原文的 `FROM tenants t CROSS JOIN (VALUES ...)` 形态，因此新增租户后重跑 `07_seed_data.sql` 即可补齐基线，且 `ON CONFLICT DO NOTHING` 不覆盖管理员在权限矩阵里的自定义调整：
+策略插入保持迁移原文的 `FROM tenants t CROSS JOIN (VALUES ...)` 形态，因此新增租户后重跑 `07_初始化数据.sql` 即可补齐基线，且 `ON CONFLICT DO NOTHING` 不覆盖管理员在权限矩阵里的自定义调整：
 
 ```sql
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
@@ -440,7 +441,7 @@ ON CONFLICT DO NOTHING;
 
 ## 12. 迁移版本台账与 SHA-256（关键）
 
-`08_migration_ledger.sql` 由脚本按 `deploy/migrations/*.sql` 的真实内容生成：
+`08_迁移版本台账.sql` 由脚本按 `deploy/migrations/*.sql` 的真实内容生成：
 
 ```sql
 INSERT INTO schema_migrations (version, checksum) VALUES
@@ -452,9 +453,9 @@ SET checksum = EXCLUDED.checksum
 WHERE schema_migrations.checksum <> EXCLUDED.checksum;
 ```
 
-**为什么必须回填**：`internal/migrate/migrate.go` 以 `schema_migrations.version + checksum` 判断迁移是否已应用。若用基线建库却不回填，后续执行 `aggrelay-migrate` 会重放全部 18 个迁移；虽然都是幂等语句，但会掩盖真实升级路径，且一旦迁移文件被改动会触发「已应用但文件内容已变化」错误。
+**为什么必须回填**：`internal/migrate/migrate.go` 以 `schema_migrations.version + checksum` 判断迁移是否已应用。若用基线建库却不回填，后续执行 `aggrelay-migrate` 会重放全部 21 个迁移；虽然都是幂等语句，但会掩盖真实升级路径，且一旦迁移文件被改动会触发「已应用但文件内容已变化」错误。
 
-**怎么保证不过期**：G17 门禁实时计算 `deploy/migrations/*.sql` 的 SHA-256，与 `08_migration_ledger.sql` 中的每一条比对；任何迁移文件改动（包括新加 0020）都会让门禁失败，必须重新生成台账并重跑验证。生成器为一次性脚本，不入库；重新生成时只需按同样的规则写入 `sql/08_migration_ledger.sql`。
+**怎么保证不过期**：G17 门禁实时计算 `deploy/migrations/*.sql` 的 SHA-256，与 `08_迁移版本台账.sql` 中的每一条比对；任何迁移文件改动（包括新加 0022）都会让门禁失败，必须重新生成台账并重跑验证。生成器为一次性脚本，不入库；重新生成时只需按同样的规则写入 `sql/08_迁移版本台账.sql`。
 
 ---
 
@@ -462,8 +463,8 @@ WHERE schema_migrations.checksum <> EXCLUDED.checksum;
 
 `verify.sql` 用 4 组断言，全部通过才输出 `VERIFY_OK`：
 
-1. **对象存在性**：23 张表（`to_regclass`）、48 个索引（`pg_indexes`）、6 个视图（`pg_class.relkind='v'`）、11 个触发器（`pg_trigger`）、24 个追加约束（`pg_constraint`）、1 个函数（`to_regprocedure`）。
-2. **初始化数据**：`tenants >= 1`、`roles >= 6 × 租户数`、`permission_catalog = 40`、`external_identity_providers = 6`、`schema_migrations = 18`、`users = 0`、`p 策略 >= 66 × 租户数`，且 checksum 均为 64 位小写十六进制。
+1. **对象存在性**：28 张表（`to_regclass`）、50 个索引（`pg_indexes`）、6 个视图（`pg_class.relkind='v'`）、12 个触发器（`pg_trigger`）、追加约束（`pg_constraint`）、1 个函数（`to_regprocedure`）。
+2. **初始化数据**：`tenants >= 1`、`roles >= 6 × 租户数`、`permission_catalog = 41`、`external_identity_providers = 6`、`schema_migrations = 22`、`users = 0`、`p 策略 >= 67 × 租户数`，且 checksum 均为 64 位小写十六进制。
 3. **脱敏与约束生效**：所有视图输出列名不含 `password_hash|secret_enc|recovery_codes|challenge_jti|access_token|refresh_token|client_secret`；不存在 `convalidated = false` 的约束。
 4. **留证输出**：对象数量汇总、触发器清单、迁移版本台账。
 
@@ -505,7 +506,7 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 | 已有库升级 | **只**用 `aggrelay-migrate -dir deploy/migrations`；新增基线另开纯 additive 迁移，已应用迁移的 SHA-256 不可改写 |
 | 演练库回滚 | 确认无业务连接后 `DROP DATABASE <演练库>;`，不要逐表 DROP |
 | 基线安装失败 | 修复报错文件后直接重跑 `install.sql`：全部语句幂等（`IF NOT EXISTS` / `ON CONFLICT DO NOTHING` / `DROP CONSTRAINT IF EXISTS` 后重建 / `CREATE OR REPLACE`） |
-| 新增租户 | 插入 `tenants` 后重跑 `07_seed_data.sql` 补齐角色与策略 |
+| 新增租户 | 插入 `tenants` 后重跑 `07_初始化数据.sql` 补齐角色与策略 |
 | 进程外写 `casbin_rule` | 迁移 / bootstrap / 手工 SQL 都不会同步运行中 API 的内存策略：**迁移 → 重启 API → 再验证**；多实例策略同步仍未实现 |
 | 大表分区 | 只提供模板 `0015_partitioning_template.sql.example`，未在真实 PG16 上执行，启用前需完整回放与压测 |
 
@@ -527,10 +528,10 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `CREATE DATABASE cannot run inside a transaction block` | 把 `01_create_database.sql` 包进了事务或用图形客户端整体执行 | 该文件必须单独 `psql -f`，且不加 `BEGIN` |
+| `CREATE DATABASE cannot run inside a transaction block` | 把 `01_创建数据库.sql` 包进了事务或用图形客户端整体执行 | 该文件必须单独 `psql -f`，且不加 `BEGIN` |
 | `invalid locale name: "C.UTF-8"` | 目标系统无该 locale | 改成 `en_US.UTF-8`，或去掉 `LC_COLLATE/LC_CTYPE` 两项 |
 | `permission denied to create extension` | 误以为需要 `pgcrypto` | PG13+ 内置 `gen_random_uuid()`，无需扩展 |
-| `aggrelay-migrate` 报「已应用但文件内容已变化」 | 迁移文件被改动，或台账 checksum 过期 | 恢复迁移文件；若确需改迁移则另开新版本并重新生成 `08_migration_ledger.sql`，G17 会拦截漂移 |
+| `aggrelay-migrate` 报「已应用但文件内容已变化」 | 迁移文件被改动，或台账 checksum 过期 | 恢复迁移文件；若确需改迁移则另开新版本并重新生成 `08_迁移版本台账.sql`，G17 会拦截漂移 |
 | 新装后登录 `/auth/me` 角色为空 / 新端点 403 | 进程外写 `casbin_rule` 未同步运行中 API | 重启 API 后重测（见 §14） |
 | `verify.sql` 报「存在 NOT VALID 约束」 | 库由增量迁移升级而来，不是基线安装 | 对历史数据校验后执行 `ALTER TABLE ... VALIDATE CONSTRAINT ...`，或只在基线安装库上验收 |
 | `\ir: could not open file` | 用非 psql 客户端执行 `install.sql` | 必须用 `psql -f`；`\ir` 按脚本所在目录解析 |
@@ -541,7 +542,7 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 
 | 事实源 | 位置 |
 | --- | --- |
-| 结构最终态 | `deploy/migrations/0001~0019`（18 个 `.sql`；`0015` 为 `.sql.example` 模板，不执行） |
+| 结构最终态 | `deploy/migrations/0001~0024`（`0015` 为 `.sql.example` 模板，不执行） |
 | 迁移台账规则 | `internal/migrate/migrate.go` 的 `createTableSQL` / `Checksum` / `Run` |
 | 连接参数 | `configs/aggrelay-api.yaml.example` 的 `Database` 段 |
 | 部署口径 | `docs/deployment/生产部署指南.md` §4.4 |
@@ -550,9 +551,9 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 **G17 门禁**（`tests/gates/sql-baseline.test.mjs`）锁死：
 
 1. `sql/` 文件齐备且全部为严格 UTF-8；
-2. `08_migration_ledger.sql` 的版本集合与 SHA-256 与真实迁移文件逐条一致；
+2. `08_迁移版本台账.sql` 的版本集合与 SHA-256 与真实迁移文件逐条一致；
 3. `02/03/04/05/06` 中的表 / 索引 / 视图 / 触发器 / 具名约束集合覆盖迁移中的同名对象，且不引入迁移中不存在的业务表或索引；
-4. `07_seed_data.sql` 的功能点条目与 `app.go`、前端清单、bootstrap 同源；
+4. `07_初始化数据.sql` 的功能点条目与 `app.go`、前端清单、bootstrap 同源；
 5. `verify.sql` 的清单项数与迁移一致，且 `README.md` 含完整创建方法、SQL 语句与验收命令；
 6. `sql/` 不含真实 IP、真实域名、口令或私钥。
 

@@ -36,8 +36,12 @@ Features:
 
 Log:
   Level: info
-  Mode: console
+  Mode: file
+  Path: /data/Aggrelay/logs/app
   Encoding: json
+  KeepDays: 14
+  Compress: true
+  Rotation: daily
 
 Database:
   Host: 127.0.0.1

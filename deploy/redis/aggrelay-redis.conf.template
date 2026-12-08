@@ -6,7 +6,7 @@ daemonize no
 supervised systemd
 pidfile /run/redis/aggrelay-redis.pid
 loglevel notice
-logfile /var/log/redis/aggrelay-redis.log
+logfile /data/Aggrelay/logs/redis/aggrelay-redis.log
 dir /var/lib/redis
 databases 1
 

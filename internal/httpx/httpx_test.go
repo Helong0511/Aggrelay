@@ -142,3 +142,39 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Fatal("Permissions-Policy 未显式禁用 unload")
 	}
 }
+
+func TestPrivateNetworkOnly(t *testing.T) {
+	called := 0
+	handler := PrivateNetworkOnly(func(w http.ResponseWriter, _ *http.Request) {
+		called++
+		w.WriteHeader(http.StatusOK)
+	})
+	cases := []struct {
+		addr string
+		want int
+	}{
+		{"127.0.0.1:1234", http.StatusOK},
+		{"[::1]:1234", http.StatusOK},
+		{"10.1.2.3:1234", http.StatusOK},
+		{"172.16.0.1:1234", http.StatusOK},
+		{"172.31.255.254:1234", http.StatusOK},
+		{"192.168.10.2:1234", http.StatusOK},
+		{"169.254.1.2:1234", http.StatusOK},
+		{"8.8.8.8:1234", http.StatusNotFound},
+		{"172.32.0.1:1234", http.StatusNotFound},
+		{"203.0.113.8:1234", http.StatusNotFound},
+		{"not-an-address", http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		req.RemoteAddr = tc.addr
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("RemoteAddr=%s 期望 %d，实际 %d", tc.addr, tc.want, rec.Code)
+		}
+	}
+	if called != 7 {
+		t.Fatalf("仅私网地址应进入指标处理器，实际调用 %d 次", called)
+	}
+}

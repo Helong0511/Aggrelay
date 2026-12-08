@@ -89,7 +89,7 @@ func (h *AuthzHandler) resolveRole(w http.ResponseWriter, r *http.Request,
 	}
 	if h.roles == nil {
 		if !authz.IsKnownRole(role) {
-			writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是 admin、member 或 viewer")
+			writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是超级管理员/管理员/财务/营运/操作员/代理/客户")
 			return "", false
 		}
 		return role, true
@@ -304,7 +304,7 @@ func validateRoleBinding(w http.ResponseWriter, req roleBindingRequest) (string,
 	}
 	role, ok := authz.NormalizeRole(req.Role)
 	if !ok || !authz.IsKnownRole(role) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是 admin、member 或 viewer")
+		writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是超级管理员/管理员/财务/营运/操作员/代理/客户")
 		return "", "", false
 	}
 	return userID, role, true
@@ -313,7 +313,7 @@ func validateRoleBinding(w http.ResponseWriter, req roleBindingRequest) (string,
 func validatePermission(w http.ResponseWriter, req permissionRequest) (string, string, string, bool) {
 	role, ok := authz.NormalizeRole(req.Role)
 	if !ok || !authz.IsKnownRole(role) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是 admin、member 或 viewer")
+		writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是超级管理员/管理员/财务/营运/操作员/代理/客户")
 		return "", "", "", false
 	}
 	obj, act, ok := authz.NormalizePermission(req.Object, req.Action)

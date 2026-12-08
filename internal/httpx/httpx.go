@@ -109,6 +109,24 @@ func SecurityHeaders(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// PrivateNetworkOnly 仅允许回环、RFC1918/IPv6 ULA 与链路本地来源访问。
+// RemoteAddr 由 HTTP 服务端填写，不信任 X-Forwarded-For；拒绝时返回 404 隐藏端点。
+func PrivateNetworkOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // RequestIDFromContext 返回当前请求 ID。
 func RequestIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey).(string)

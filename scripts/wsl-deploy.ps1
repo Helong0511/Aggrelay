@@ -65,7 +65,7 @@ auth_file = /etc/pgbouncer/userlist.txt
 default_pool_size = 10
 min_pool_size = 2
 max_client_conn = 100
-logfile = /var/log/postgresql/pgbouncer.log
+logfile = /data/Aggrelay/logs/pgbouncer/pgbouncer.log
 pidfile = /var/run/postgresql/pgbouncer.pid
 EOF
 echo '"aggrelay" ""' | sudo tee /etc/pgbouncer/userlist.txt

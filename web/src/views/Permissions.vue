@@ -227,7 +227,11 @@ function roleLabel(option) {
   const name = typeof option === 'string' ? option : option.name
   const label = typeof option === 'string' ? '' : option.display_name
   if (label) return label
-  return { admin: t('管理员'), member: t('成员'), viewer: t('只读') }[name] || name
+  return {
+    admin: t('超级管理员'), manager: t('管理员'), finance: t('财务'),
+    operations: t('营运'), operator: t('操作员'), agent: t('代理'), customer: t('客户'),
+    member: t('成员'), viewer: t('只读')
+  }[name] || name
 }
 function syncUrl() {
   const next = { ...route.query }

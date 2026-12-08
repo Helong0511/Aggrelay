@@ -4,7 +4,7 @@
 --
 -- 【执行位置】本文件必须由数据库超级用户连接到 postgres 维护库执行，不能连到目标库执行。
 --   CREATE DATABASE 不能在事务块内运行，因此本文件刻意不加 BEGIN / COMMIT。
--- 【事实源】deploy/migrations/0001~0019 + internal/migrate/migrate.go + configs/aggrelay-api.yaml.example
+-- 【事实源】deploy/migrations/0001~0024 + internal/migrate/migrate.go + configs/aggrelay-api.yaml.example
 --   + docs/deployment/生产部署指南.md §4.4。此处只创建实例级对象，不创建任何业务表。
 -- 【秘密边界】口令只从 psql 变量或环境变量注入，绝不写入仓库；母版不固化真实凭据。
 -- 【扩展】PostgreSQL 13+ 在 pg_catalog 内置 gen_random_uuid()，本基线不依赖 pgcrypto。
@@ -15,7 +15,7 @@
 
 -- 变量默认值；可在命令行用 -v 覆盖，例如：
 --   sudo -u postgres psql -d postgres -v db_user=aggrelay_api -v db_name=aggrelay \
---        -v db_password="$(openssl rand -base64 24)" -f sql/01_create_database.sql
+--        -v db_password="$(openssl rand -base64 24)" -f sql/01_创建数据库.sql
 \if :{?db_user}
 \else
   \set db_user aggrelay_api
@@ -70,5 +70,5 @@ COMMENT ON DATABASE :db_name IS 'Aggrelay 标准平台业务库（PostgreSQL 16 
 --    以应用角色重新连接到目标库后执行 install.sql；拆开两步是为了与 pg_hba 认证方式
 --    无关，也避免超级用户会话误在目标库之外的库里建表。
 -- ----------------------------------------------------------------------------
-\echo '01_create_database.sql 完成：角色与数据库已创建。'
+\echo '01_创建数据库.sql 完成：角色与数据库已创建。'
 \echo '下一步：psql -h <host> -U <db_user> -d <db_name> -f sql/install.sql'

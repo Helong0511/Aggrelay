@@ -18,6 +18,7 @@ import (
 
 	"aggrelay/internal/audit"
 	"aggrelay/internal/httpx"
+	"aggrelay/internal/user"
 	"aggrelay/internal/userx"
 )
 
@@ -26,14 +27,26 @@ type ChallengeVerifier interface {
 	VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code, recoveryCode string, now time.Time) error
 }
 
+// ChallengeUserFinder 在验证码成功后重新读取用户状态，防止验证与签发之间被停用。
+type ChallengeUserFinder interface {
+	FindByID(ctx context.Context, tenantID, userID string) (*user.User, error)
+}
+
 // MFAChallengeHandler 用挑战票据换取访问令牌。
 type MFAChallengeHandler struct {
 	store   ChallengeVerifier
+	users   ChallengeUserFinder
 	tickets *userx.TicketManager
 	issuer  TokenIssuer
 	ttl     time.Duration
 	audit   audit.Recorder
 	now     func() time.Time
+}
+
+// WithUsers 注入用户事实源；生产装配必须提供，兼容旧测试时允许为空。
+func (h *MFAChallengeHandler) WithUsers(users ChallengeUserFinder) *MFAChallengeHandler {
+	h.users = users
+	return h
 }
 
 // NewMFAChallengeHandler 构造登录二步处理器。
@@ -79,7 +92,22 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "验证码无效或挑战票据已被使用")
 		return
 	}
-	token, err := h.issueToken(ticket)
+	var securityEpoch int64
+	if h.users != nil {
+		current, err := h.users.FindByID(r.Context(), ticket.TenantID, ticket.UserID)
+		if err != nil && !errors.Is(err, user.ErrNotFound) {
+			logx.WithContext(r.Context()).Errorf("登录二步签发前复核用户失败: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+			return
+		}
+		if errors.Is(err, user.ErrNotFound) || current == nil || !current.Active() {
+			h.record(r, ticket.TenantID, ticket.UserID, audit.ResultFailure, "user_unavailable")
+			writeError(w, http.StatusUnauthorized, "invalid_credentials", "验证码无效或挑战票据已被使用")
+			return
+		}
+		securityEpoch = current.SecurityEpoch
+	}
+	token, err := h.issueToken(ticket, securityEpoch)
 	if err != nil {
 		logx.WithContext(r.Context()).Errorf("登录二步签发令牌失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
@@ -95,7 +123,12 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (h *MFAChallengeHandler) issueToken(ticket *userx.ChallengeTicket) (string, error) {
+func (h *MFAChallengeHandler) issueToken(ticket *userx.ChallengeTicket, securityEpoch int64) (string, error) {
+	if issuer, ok := h.issuer.(interface {
+		IssueForWithEpoch(tenantID, userID, username string, securityEpoch int64, now time.Time) (string, error)
+	}); ok {
+		return issuer.IssueForWithEpoch(ticket.TenantID, ticket.UserID, ticket.Username, securityEpoch, h.now())
+	}
 	if issuer, ok := h.issuer.(interface {
 		IssueFor(tenantID, userID, username string, now time.Time) (string, error)
 	}); ok {

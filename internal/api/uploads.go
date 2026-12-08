@@ -397,12 +397,32 @@ func (h *UploadHandler) PutPart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.objects.MoveObject(r.Context(), stagingKey, chunkObjectKey(claims.TenantID, uploadID, index)); err != nil {
+	chunkKey := chunkObjectKey(claims.TenantID, uploadID, index)
+	if err := h.objects.MoveObject(r.Context(), stagingKey, chunkKey); err != nil {
 		h.deletePartRecord(r.Context(), claims.TenantID, uploadID, index, digest)
 		h.releaseClaim(r.Context(), rec.ID)
 		h.cleanupObject(r.Context(), stagingKey)
 		logx.WithContext(r.Context()).Errorf("分片落盘失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+
+	// 改名落盘后必须重新读取权威状态。清理或取消可能恰好发生在 AddPart 与 MoveObject
+	// 之间；此时补偿删除对象与登记，不能让终态会话残留一个“成功”分片。
+	current, err := h.loadSession(r, claims, uploadID)
+	if err != nil || current.Status != upload.StatusUploading {
+		h.cleanupObject(r.Context(), chunkKey)
+		h.deletePartRecord(r.Context(), claims.TenantID, uploadID, index, digest)
+		h.releaseClaim(r.Context(), rec.ID)
+		if err != nil {
+			h.writeSessionError(w, r, err)
+			return
+		}
+		if current.Status == upload.StatusExpired {
+			h.writeSessionError(w, r, upload.ErrExpired)
+			return
+		}
+		h.writeSessionError(w, r, upload.ErrStateConflict)
 		return
 	}
 

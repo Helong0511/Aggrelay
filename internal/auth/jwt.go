@@ -30,8 +30,9 @@ var (
 
 // Claims 是访问令牌声明。租户与用户标识必须同时存在。
 type Claims struct {
-	TenantID string `json:"tid"`
-	UserID   string `json:"uid"`
+	TenantID      string `json:"tid"`
+	UserID        string `json:"uid"`
+	SecurityEpoch int64  `json:"sev"`
 	// Username 为可读登录名，便于前端展示与审计，不参与授权判定。
 	Username string `json:"uname,omitempty"`
 	jwt.RegisteredClaims
@@ -71,13 +72,25 @@ func (i *TokenIssuer) Issue(tenantID, userID string, now time.Time) (string, err
 
 // IssueFor 为指定租户和用户签发访问令牌，并写入可读用户名声明。
 func (i *TokenIssuer) IssueFor(tenantID, userID, username string, now time.Time) (string, error) {
+	return i.IssueForWithEpoch(tenantID, userID, username, 0, now)
+}
+
+// IssueWithEpoch 为指定租户和用户签发带安全纪元的访问令牌。
+func (i *TokenIssuer) IssueWithEpoch(tenantID, userID string, securityEpoch int64, now time.Time) (string, error) {
+	return i.IssueForWithEpoch(tenantID, userID, "", securityEpoch, now)
+}
+
+// IssueForWithEpoch 签发带用户名与安全纪元的访问令牌。
+// 兼容调用可传 0，但数据库中的纪元从 1 起，认证中间件会拒绝旧令牌与兼容令牌。
+func (i *TokenIssuer) IssueForWithEpoch(tenantID, userID, username string, securityEpoch int64, now time.Time) (string, error) {
 	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(userID) == "" {
 		return "", ErrMissingClaims
 	}
 	claims := Claims{
-		TenantID: tenantID,
-		UserID:   userID,
-		Username: strings.TrimSpace(username),
+		TenantID:      tenantID,
+		UserID:        userID,
+		SecurityEpoch: securityEpoch,
+		Username:      strings.TrimSpace(username),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    i.issuer,
 			Subject:   userID,

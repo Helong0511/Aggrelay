@@ -22,17 +22,22 @@ type RoleLister interface {
 
 // Me 返回当前令牌的租户与用户标识，用于验证认证链路。
 func Me(w http.ResponseWriter, r *http.Request) {
-	me(w, r, nil)
+	me(w, r, nil, 0)
 }
 
 // MeWithPermissions 在 Me 的基础上附带角色与权限，供前端按角色渲染菜单和操作。
-func MeWithPermissions(lister PermissionLister) http.HandlerFunc {
+// maxUploadBytes 为可选配置值，大于零时同时返回前端上传上限。
+func MeWithPermissions(lister PermissionLister, maxUploadBytes ...int64) http.HandlerFunc {
+	limit := int64(0)
+	if len(maxUploadBytes) > 0 {
+		limit = maxUploadBytes[0]
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		me(w, r, lister)
+		me(w, r, lister, limit)
 	}
 }
 
-func me(w http.ResponseWriter, r *http.Request, lister PermissionLister) {
+func me(w http.ResponseWriter, r *http.Request, lister PermissionLister, maxUploadBytes int64) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok || claims == nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
@@ -47,6 +52,9 @@ func me(w http.ResponseWriter, r *http.Request, lister PermissionLister) {
 	}
 	if claims.ExpiresAt != nil {
 		response["expires_at"] = claims.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	if maxUploadBytes > 0 {
+		response["max_upload_bytes"] = maxUploadBytes
 	}
 	if lister != nil {
 		if policies, err := lister.PermissionsForUser(claims.TenantID, claims.UserID); err == nil {

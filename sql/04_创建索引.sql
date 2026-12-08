@@ -2,7 +2,8 @@
 -- Aggrelay 标准平台全量基线 · 04 创建索引
 -- 目标 PostgreSQL 16 / UTF-8 / UTC。
 --
--- 【事实源】下列 47 条语句逐字取自 deploy/migrations/0001~0019，按迁移顺序排列去重。
+-- 【事实源】下列索引语句逐字取自 deploy/migrations/0001~0022，按迁移顺序排列去重。
+--   0021 的单行版本表仅使用主键，不新增独立索引。
 -- 【类型】唯一索引 / 部分唯一索引 / 部分索引 / 表达式索引 / 复合键集分页索引 / GIN 索引。
 -- 【设计口径】
 --   · 租户隔离：几乎所有索引以 tenant_id 打头，避免跨租户全表扫描；
@@ -225,4 +226,67 @@ CREATE INDEX IF NOT EXISTS user_external_tenant_user_idx
 CREATE INDEX IF NOT EXISTS user_external_tenant_provider_time_idx
     ON user_external_identities (tenant_id, provider, linked_at DESC)
     WHERE deleted_at IS NULL;
+
+-- 来源：0023_platform_module_catalog.sql
+CREATE INDEX IF NOT EXISTS platform_modules_feature_key_idx
+    ON platform_modules (feature_key);
+
+-- 来源：0023_platform_module_catalog.sql
+CREATE INDEX IF NOT EXISTS platform_release_items_module_idx
+    ON platform_release_items (module_code, release_code);
+
+-- ----------------------------------------------------------------------------
+-- 索引中文注释：说明用途，便于 DBA 评估与审计
+-- ----------------------------------------------------------------------------
+COMMENT ON INDEX users_tenant_username_uniq IS '同租户未删除用户名唯一，防止重复注册';
+COMMENT ON INDEX users_tenant_status_idx IS '按租户+状态过滤有效用户';
+COMMENT ON INDEX audit_logs_tenant_time_idx IS '租户内按时间倒序查审计';
+COMMENT ON INDEX casbin_rule_unique_idx IS 'Casbin 规则全列唯一，防重复策略';
+COMMENT ON INDEX idempotency_keys_unique_idx IS '租户+作用域+幂等键唯一';
+COMMENT ON INDEX idempotency_keys_expires_idx IS '按过期时间清理幂等缓存';
+COMMENT ON INDEX security_events_created_idx IS '按时间清理/扫描安全事件';
+COMMENT ON INDEX security_events_type_time_idx IS '按事件类型+时间查询';
+COMMENT ON INDEX files_tenant_created_idx IS '租户文件列表键集分页';
+COMMENT ON INDEX files_deleted_at_idx IS '已删除文件清理扫描';
+COMMENT ON INDEX upload_sessions_owner_idx IS '上传者会话列表';
+COMMENT ON INDEX upload_sessions_expires_idx IS '未完成会话过期清理';
+COMMENT ON INDEX tasks_tenant_created_idx IS '任务列表键集分页';
+COMMENT ON INDEX tasks_tenant_status_created_idx IS '按状态过滤任务列表';
+COMMENT ON INDEX task_receipts_tenant_task_created_idx IS '任务回执时间线';
+COMMENT ON INDEX sys_event_outbox_claim_idx IS '投递器抢占待发送事件';
+COMMENT ON INDEX sys_event_outbox_tenant_created_idx IS '租户事件列表';
+COMMENT ON INDEX sys_event_outbox_tenant_status_created_idx IS '租户+状态事件列表';
+COMMENT ON INDEX sys_event_outbox_status_created_idx IS '按状态扫描 Outbox';
+COMMENT ON INDEX sys_event_inbox_tenant_received_idx IS 'Inbox 接收时间线';
+COMMENT ON INDEX sys_webhook_inbox_tenant_received_idx IS 'Webhook 接收时间线';
+COMMENT ON INDEX notifications_tenant_user_created_idx IS '用户通知列表';
+COMMENT ON INDEX notifications_tenant_user_status_created_idx IS '用户未读/已读通知';
+COMMENT ON INDEX notifications_created_idx IS '通知全局时间索引（清理）';
+COMMENT ON INDEX tenants_slug_uniq IS '租户 slug 大小写不敏感唯一';
+COMMENT ON INDEX registration_pending_uniq IS '同租户待审用户名唯一';
+COMMENT ON INDEX registration_tenant_status_time_idx IS '注册申请列表';
+COMMENT ON INDEX roles_tenant_name_uniq IS '同租户角色名唯一（未删除）';
+COMMENT ON INDEX roles_tenant_default_uniq IS '每租户至多一个默认角色';
+COMMENT ON INDEX roles_tenant_order_idx IS '角色列表排序';
+COMMENT ON INDEX permission_catalog_module_order_idx IS '功能点按模块排序';
+COMMENT ON INDEX users_tenant_status_created_idx IS '用户管理列表键集分页';
+COMMENT ON INDEX users_tenant_email_idx IS '按邮箱查找用户';
+COMMENT ON INDEX audit_logs_tenant_target_time_idx IS '按目标查审计';
+COMMENT ON INDEX audit_logs_tenant_action_time_idx IS '按动作查审计';
+COMMENT ON INDEX audit_logs_tenant_actor_time_idx IS '按操作者查审计';
+COMMENT ON INDEX casbin_rule_p_tenant_subject_idx IS '按租户+角色查 p 策略';
+COMMENT ON INDEX casbin_rule_g_tenant_user_idx IS '按租户+用户查 g 绑定';
+COMMENT ON INDEX users_tenant_subject_created_idx IS '按主体类型列用户';
+COMMENT ON INDEX users_tenant_parent_idx IS '按上级查下级用户';
+COMMENT ON INDEX users_tenant_external_ref_idx IS '按外部编号查用户';
+COMMENT ON INDEX users_profile_gin_idx IS '扩展属性 JSONB GIN 检索';
+COMMENT ON INDEX user_mfa_tenant_user_uniq IS '每用户一条 MFA 记录';
+COMMENT ON INDEX user_mfa_tenant_enabled_idx IS '已开启 MFA 的用户扫描';
+COMMENT ON INDEX user_mfa_challenge_jtis_tenant_used_idx IS '挑战 jti 使用记录查询/清理';
+COMMENT ON INDEX user_external_tenant_provider_uid_uniq IS '同平台外部用户 ID 唯一';
+COMMENT ON INDEX user_external_tenant_user_idx IS '用户的第三方绑定列表';
+COMMENT ON INDEX user_external_tenant_provider_time_idx IS '按平台列绑定';
+COMMENT ON INDEX platform_modules_feature_key_idx IS '按 Features 键反查模块';
+COMMENT ON INDEX platform_release_items_module_idx IS '按模块反查发布钉选';
+
 COMMIT;

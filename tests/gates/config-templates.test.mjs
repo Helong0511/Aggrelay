@@ -116,8 +116,20 @@ test("阶段3 systemd 资源值与预算一致", async () => {
   assert.equal(go.EnvironmentFile, "/etc/aggrelay/aggrelay.env", "秘密必须经受控环境文件注入");
   assert.equal(go.WorkingDirectory, "/data/Aggrelay", "部署根目录");
   assert.equal(go.ExecStart, "/data/Aggrelay/bin/aggrelay-api -config /etc/aggrelay/config.yaml");
-  assert.equal(go.ReadWritePaths, "/data/Aggrelay /var/log/aggrelay");
+  assert.equal(go.ReadWritePaths, "/data/Aggrelay", "日志统一落在部署根 logs/ 下");
+  assert.match(await read(files.go), /StandardOutput=append:\/data\/Aggrelay\/logs\/app\/service\.stdout\.log/);
+  assert.match(await read(files.go), /StandardError=append:\/data\/Aggrelay\/logs\/app\/service\.stderr\.log/);
+  assert.ok(!/LogsDirectory=aggrelay/.test(await read(files.go)), "不得再依赖 /var/log/aggrelay");
   assert.equal(go.StateDirectory, undefined, "不再声明 /var/lib/aggrelay");
+
+  const redisUnit = await read(files.redis);
+  assert.match(redisUnit, /ReadWritePaths=.*\/data\/Aggrelay\/logs\/redis/);
+  const redisConf = await read("deploy/redis/aggrelay-redis.conf.template");
+  assert.match(redisConf, /logfile \/data\/Aggrelay\/logs\/redis\/aggrelay-redis\.log/);
+  const pgbouncer = await read("deploy/pgbouncer/pgbouncer.ini.template");
+  assert.match(pgbouncer, /logfile = \/data\/Aggrelay\/logs\/pgbouncer\/pgbouncer\.log/);
+  const pgConf = await read("deploy/postgresql/postgresql.conf.template");
+  assert.match(pgConf, /log_directory = '\/data\/Aggrelay\/logs\/postgres'/);
 });
 
 test("阶段3 Nginx 内网入口限制请求并转发到 API，公网 HTTPS 模板完整", async () => {
@@ -129,10 +141,13 @@ test("阶段3 Nginx 内网入口限制请求并转发到 API，公网 HTTPS 模�
   assert.match(nginx, /proxy_pass\s+http:\/\/127\.0\.0\.1:18080;/);
   assert.match(nginx, /proxy_read_timeout\s+300s;/);
   assert.match(nginx, /include\s+\/etc\/nginx\/conf\.d\/\*\.conf;/);
+  assert.match(nginx, /access_log \/data\/Aggrelay\/logs\/nginx\/access\.log/);
+  assert.match(nginx, /error_log \/data\/Aggrelay\/logs\/nginx\/error\.log/);
   assert.ok(!/listen\s+(?:0\.0\.0\.0|\[::\]):/.test(nginx), "模板不得直接暴露公网");
   assert.ok(!/autoindex\s+on/.test(nginx));
 
   const tls = await read("deploy/nginx/aggrelay-tls.conf.template");
+  assert.match(tls, /access_log \/data\/Aggrelay\/logs\/nginx\/tls_access\.log/);
   assert.match(tls, /listen\s+80;/);
   assert.match(tls, /return\s+301\s+https:\/\/\$host\$request_uri;/);
   assert.match(tls, /listen\s+443\s+ssl;/);

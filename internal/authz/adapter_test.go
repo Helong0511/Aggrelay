@@ -32,6 +32,11 @@ func policyRows() *sqlmock.Rows {
 		AddRow("g", userOne, roleAdm, tenantA, "", "", "")
 }
 
+func expectVersionBump(mock sqlmock.Sqlmock, version int64) {
+	mock.ExpectQuery(normalize(bumpPolicyVersionQuery)).
+		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(version))
+}
+
 func TestNewWithAdapterLoadsPolicy(t *testing.T) {
 	adapter, mock := newMockAdapter(t)
 	mock.ExpectQuery(normalize(loadPolicyQuery)).WillReturnRows(policyRows())
@@ -107,9 +112,12 @@ func TestGrantPermissionPersists(t *testing.T) {
 		t.Fatalf("构造授权器失败: %v", err)
 	}
 
+	mock.ExpectBegin()
 	mock.ExpectExec(normalize(insertPolicyQuery)).
 		WithArgs("p", roleAdm, tenantA, objUser, "POST", "", "").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectVersionBump(mock, 2)
+	mock.ExpectCommit()
 
 	if err := enforcer.GrantPermission(tenantA, roleAdm, objUser, "POST"); err != nil {
 		t.Fatalf("授予权限失败: %v", err)
@@ -128,9 +136,12 @@ func TestGrantRolePersists(t *testing.T) {
 		t.Fatalf("构造授权器失败: %v", err)
 	}
 
+	mock.ExpectBegin()
 	mock.ExpectExec(normalize(insertPolicyQuery)).
 		WithArgs("g", userOne, roleAdm, tenantA, "", "", "").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectVersionBump(mock, 2)
+	mock.ExpectCommit()
 
 	if err := enforcer.GrantRole(tenantA, userOne, roleAdm); err != nil {
 		t.Fatalf("绑定角色失败: %v", err)
@@ -149,16 +160,21 @@ func TestPersistenceFailureLeavesMemoryUnchanged(t *testing.T) {
 		t.Fatalf("构造授权器失败: %v", err)
 	}
 
+	mock.ExpectBegin()
 	mock.ExpectExec(normalize(insertPolicyQuery)).
 		WithArgs("g", userOne, roleAdm, tenantA, "", "", "").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectVersionBump(mock, 2)
+	mock.ExpectCommit()
 	if err := enforcer.GrantRole(tenantA, userOne, roleAdm); err != nil {
 		t.Fatalf("绑定角色失败: %v", err)
 	}
 
+	mock.ExpectBegin()
 	mock.ExpectExec(normalize(insertPolicyQuery)).
 		WithArgs("p", roleAdm, tenantA, objUser, "POST", "", "").
 		WillReturnError(errors.New("disk full"))
+	mock.ExpectRollback()
 
 	if err := enforcer.GrantPermission(tenantA, roleAdm, objUser, "POST"); err == nil {
 		t.Fatal("持久化失败时应向上返回错误")
@@ -184,9 +200,12 @@ func TestRevokePermissionPersists(t *testing.T) {
 	}
 
 	wantQuery := `DELETE FROM casbin_rule WHERE ptype = $1 AND v0 = $2 AND v1 = $3 AND v2 = $4 AND v3 = $5`
+	mock.ExpectBegin()
 	mock.ExpectExec(normalize(wantQuery)).
 		WithArgs("p", roleAdm, tenantA, objUser, "POST").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectVersionBump(mock, 2)
+	mock.ExpectCommit()
 
 	if err := enforcer.RevokePermission(tenantA, roleAdm, objUser, "POST"); err != nil {
 		t.Fatalf("撤销权限失败: %v", err)
@@ -224,6 +243,7 @@ func TestSavePolicyWritesAllRules(t *testing.T) {
 	mock.ExpectExec(normalize(insertPolicyQuery)).
 		WithArgs("g", userOne, roleAdm, tenantA, "", "", "").
 		WillReturnResult(sqlmock.NewResult(2, 1))
+	expectVersionBump(mock, 2)
 	mock.ExpectCommit()
 
 	if err := adapter.SavePolicy(m); err != nil {
@@ -262,9 +282,12 @@ func TestSavePolicyRollsBackOnFailure(t *testing.T) {
 func TestRemoveFilteredPolicyBuildsCondition(t *testing.T) {
 	adapter, mock := newMockAdapter(t)
 	wantQuery := `DELETE FROM casbin_rule WHERE ptype = $1 AND v2 = $2`
+	mock.ExpectBegin()
 	mock.ExpectExec(normalize(wantQuery)).
 		WithArgs("g", tenantA).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectVersionBump(mock, 2)
+	mock.ExpectCommit()
 
 	if err := adapter.RemoveFilteredPolicy("g", "g", 2, tenantA); err != nil {
 		t.Fatalf("按条件删除失败: %v", err)
@@ -288,5 +311,46 @@ func TestBuildInsertArgsPadsAndRejectsOverflow(t *testing.T) {
 
 	if _, err := buildInsertArgs("p", []string{"a", "b", "c", "d", "e", "f", "g"}); err == nil {
 		t.Fatal("超过列数的策略应返回错误")
+	}
+}
+
+func TestTwoEnforcersSyncRevokedPolicyFromVersion(t *testing.T) {
+	adapter, mock := newMockAdapter(t)
+	mock.ExpectQuery(normalize(loadPolicyQuery)).WillReturnRows(policyRows())
+	first, err := NewWithAdapter(adapter)
+	if err != nil {
+		t.Fatalf("构造实例 A 失败: %v", err)
+	}
+	mock.ExpectQuery(normalize(loadPolicyQuery)).WillReturnRows(policyRows())
+	second, err := NewWithAdapter(adapter)
+	if err != nil {
+		t.Fatalf("构造实例 B 失败: %v", err)
+	}
+
+	wantDelete := `DELETE FROM casbin_rule WHERE ptype = $1 AND v0 = $2 AND v1 = $3 AND v2 = $4 AND v3 = $5`
+	mock.ExpectBegin()
+	mock.ExpectExec(normalize(wantDelete)).
+		WithArgs("p", roleAdm, tenantA, objUser, "POST").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(normalize(bumpPolicyVersionQuery)).
+		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(int64(2)))
+	mock.ExpectCommit()
+	if err := first.RevokePermission(tenantA, roleAdm, objUser, "POST"); err != nil {
+		t.Fatalf("实例 A 撤权失败: %v", err)
+	}
+
+	mock.ExpectQuery(normalize(currentPolicyVersionQuery)).
+		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(int64(2)))
+	mock.ExpectQuery(normalize(loadPolicyQuery)).
+		WillReturnRows(sqlmock.NewRows([]string{"ptype", "v0", "v1", "v2", "v3", "v4", "v5"}))
+	if err := second.SyncFromDB(context.Background()); err != nil {
+		t.Fatalf("实例 B 同步失败: %v", err)
+	}
+	allowed, err := second.Authorize(context.Background(), tenantA, userOne, objUser, "POST")
+	if err != nil {
+		t.Fatalf("实例 B 授权判定失败: %v", err)
+	}
+	if allowed {
+		t.Fatal("实例 B 同步版本后必须看到实例 A 的撤权")
 	}
 }

@@ -37,6 +37,22 @@ func TestIssueAndVerify(t *testing.T) {
 	}
 }
 
+func TestIssueWithEpochIncludesSecurityEpoch(t *testing.T) {
+	issuer := newTestIssuer(t)
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	raw, err := issuer.IssueWithEpoch("tenant-1", "user-1", 7, now)
+	if err != nil {
+		t.Fatalf("签发失败: %v", err)
+	}
+	claims, err := issuer.Verify(raw, now)
+	if err != nil {
+		t.Fatalf("校验失败: %v", err)
+	}
+	if claims.SecurityEpoch != 7 {
+		t.Fatalf("安全纪元期望 7，实际 %d", claims.SecurityEpoch)
+	}
+}
+
 func TestVerifyRejectsExpiredToken(t *testing.T) {
 	issuer := newTestIssuer(t)
 	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)

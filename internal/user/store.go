@@ -48,15 +48,18 @@ var (
 	ErrInvalidArgument = errors.New("用户参数无效")
 	// ErrConflict 表示同一租户内用户名已存在。
 	ErrConflict = errors.New("用户名已存在")
+	// ErrSessionInvalid 表示用户、租户状态或安全纪元不再允许当前会话继续使用。
+	ErrSessionInvalid = errors.New("会话已失效")
 )
 
 // User 是登录所需的最小用户视图。
 type User struct {
-	ID           string
-	TenantID     string
-	Username     string
-	PasswordHash string
-	Status       string
+	ID            string
+	TenantID      string
+	Username      string
+	PasswordHash  string
+	Status        string
+	SecurityEpoch int64
 }
 
 // Active 表示用户是否允许登录。
@@ -68,7 +71,7 @@ type Store interface {
 	Create(ctx context.Context, u *User) error
 }
 
-const findQuery = `SELECT id::text, tenant_id::text, username, password_hash, status
+const findQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch
 FROM users
 WHERE tenant_id = $1::uuid AND username = $2 AND deleted_at IS NULL`
 
@@ -89,7 +92,7 @@ func (s *PostgresStore) FindByUsername(ctx context.Context, tenantID, username s
 	}
 	var u User
 	err := s.db.QueryRowContext(ctx, findQuery, tenantID, username).
-		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status)
+		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status, &u.SecurityEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -216,7 +219,7 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 	return out, nil
 }
 
-const findByIDQuery = `SELECT id::text, tenant_id::text, username, password_hash, status
+const findByIDQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch
 FROM users
 WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`
 
@@ -230,7 +233,7 @@ func (s *PostgresStore) FindByID(ctx context.Context, tenantID, id string) (*Use
 	}
 	var u User
 	err := s.db.QueryRowContext(ctx, findByIDQuery, tenantID, id).
-		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status)
+		Scan(&u.ID, &u.TenantID, &u.Username, &u.PasswordHash, &u.Status, &u.SecurityEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -240,7 +243,8 @@ func (s *PostgresStore) FindByID(ctx context.Context, tenantID, id string) (*Use
 	return &u, nil
 }
 
-const disableQuery = `UPDATE users SET status = 'disabled', updated_at = now()
+const disableQuery = `UPDATE users
+SET status = 'disabled', security_epoch = security_epoch + 1, updated_at = now()
 WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`
 
 // Disable 将用户置为 disabled；不存在或已删除返回 ErrNotFound。
@@ -261,6 +265,65 @@ func (s *PostgresStore) Disable(ctx context.Context, tenantID, id string) error 
 	}
 	if affected == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// BumpSecurityEpoch 原子递增用户安全纪元，使此前签发的全部访问令牌立即失效。
+func (s *PostgresStore) BumpSecurityEpoch(ctx context.Context, tenantID, id string) error {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		return ErrInvalidArgument
+	}
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE users SET security_epoch = security_epoch + 1
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
+		tenantID, id)
+	if err != nil {
+		return fmt.Errorf("递增用户安全纪元失败: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AuthSnapshot 返回认证所需的安全纪元、用户状态与租户启用状态。
+func (s *PostgresStore) AuthSnapshot(ctx context.Context, tenantID, id string) (int64, string, bool, error) {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return 0, "", false, ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		return 0, "", false, ErrInvalidArgument
+	}
+	var (
+		epoch        int64
+		status       string
+		tenantActive bool
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT u.security_epoch, u.status, (t.status = 'active')
+         FROM users u
+         JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.tenant_id = $1::uuid AND u.id = $2::uuid AND u.deleted_at IS NULL`,
+		tenantID, id).Scan(&epoch, &status, &tenantActive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", false, ErrNotFound
+	}
+	if err != nil {
+		return 0, "", false, fmt.Errorf("查询认证快照失败: %w", err)
+	}
+	return epoch, status, tenantActive, nil
+}
+
+// Check 实现 auth.SessionChecker；任何不匹配均按会话失效处理，避免泄露账号状态。
+func (s *PostgresStore) Check(ctx context.Context, tenantID, id string, securityEpoch int64) error {
+	epoch, status, tenantActive, err := s.AuthSnapshot(ctx, tenantID, id)
+	if err != nil || securityEpoch <= 0 || epoch != securityEpoch ||
+		status != StatusActive || !tenantActive {
+		return ErrSessionInvalid
 	}
 	return nil
 }

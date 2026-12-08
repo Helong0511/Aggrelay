@@ -120,6 +120,8 @@ func TestSetUserRolesCommitsAtomically(t *testing.T) {
 		WithArgs(testUser, "member", testTenant).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO audit_logs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("UPDATE casbin_policy_version").
+		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(int64(2)))
 	mock.ExpectCommit()
 
 	ch := Change{ActorTenant: testTenant, ActorID: testUser, Action: "admin.user.roles", Resource: "user"}
@@ -149,6 +151,84 @@ func TestSetUserRolesRollsBackOnAuditFailure(t *testing.T) {
 	err := store.SetUserRoles(context.Background(), testTenant, testUser, []string{}, ch)
 	if err == nil {
 		t.Fatal("审计写入失败必须让整个事务失败")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("失败路径未按预期回滚: %v", err)
+	}
+}
+
+func userSettingsRows(roles string) *sqlmock.Rows {
+	return sqlmock.NewRows([]string{
+		"user_id", "tenant_id", "username", "display_name", "email", "phone",
+		"locale", "timezone", "notes", "status", "must_change_password",
+		"failed_login_attempts", "roles", "last_login_at", "password_changed_at",
+		"created_at", "updated_at",
+	}).AddRow(testUser, testTenant, "alice", "Alice", "", "", "zh-CN", "UTC", "",
+		"active", false, 0, roles, nil, nil, testTime, testTime)
+}
+
+func TestUpdateUserWithRolesCommitsAtomically(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM users").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
+	mock.ExpectQuery("SELECT user_id, tenant_id, username").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(userSettingsRows(`["viewer"]`))
+	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM roles").
+		WithArgs(testTenant, "admin").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectExec("UPDATE users SET display_name").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
+		WithArgs(testUser, testTenant).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO casbin_rule").
+		WithArgs(testUser, "admin", testTenant).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO audit_logs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("UPDATE casbin_policy_version").
+		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(int64(2)))
+	mock.ExpectQuery("SELECT user_id, tenant_id, username").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(userSettingsRows(`["admin"]`))
+	mock.ExpectCommit()
+
+	in := UserInput{DisplayName: "Alice", Locale: "zh-CN", Timezone: "UTC", Status: "active"}
+	ch := Change{ActorTenant: testTenant, ActorID: testUser, Action: "admin.user.update", Resource: "user"}
+	got, err := store.UpdateUserWithRoles(context.Background(), testTenant, testUser, in, []string{"admin"}, ch)
+	if err != nil {
+		t.Fatalf("用户与角色一体更新失败: %v", err)
+	}
+	if len(got.Roles) != 1 || got.Roles[0] != "admin" {
+		t.Fatalf("提交后角色不匹配: %+v", got.Roles)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("事务语句未按预期执行: %v", err)
+	}
+}
+
+func TestUpdateUserWithRolesRollsBackTogether(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id::text FROM users").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
+	mock.ExpectQuery("SELECT user_id, tenant_id, username").
+		WillReturnRows(userSettingsRows(`["viewer"]`))
+	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM roles").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectExec("UPDATE users SET display_name").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
+		WillReturnError(errors.New("role write failed"))
+	mock.ExpectRollback()
+
+	in := UserInput{DisplayName: "Alice", Locale: "zh-CN", Timezone: "UTC", Status: "active"}
+	_, err := store.UpdateUserWithRoles(context.Background(), testTenant, testUser, in,
+		[]string{"admin"}, Change{ActorTenant: testTenant})
+	if err == nil {
+		t.Fatal("角色写入失败必须回滚用户设置")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("失败路径未按预期回滚: %v", err)

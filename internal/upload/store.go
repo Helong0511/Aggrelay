@@ -74,6 +74,7 @@ type Part struct {
 type ExpiredSession struct {
 	TenantID string
 	ID       string
+	Status   string
 }
 
 // Store 抽象分片上传会话的持久化。
@@ -88,7 +89,8 @@ type Store interface {
 	MarkCompleted(ctx context.Context, tenantID, uploaderUserID, uploadID, fileID string) error
 	Cancel(ctx context.Context, tenantID, uploaderUserID, uploadID string) error
 	ListExpired(ctx context.Context, before time.Time, limit int) ([]*ExpiredSession, error)
-	// MarkExpired 尝试抢占过期会话；claimed=true 表示本调用成功转为 expired，方可删分片。
+	// MarkExpired 尝试抢占过期会话；claimed=true 表示本调用成功转为 expired。
+	// 已是 expired 的会话可由清理任务继续幂等删除分片。
 	MarkExpired(ctx context.Context, tenantID, uploadID string) (claimed bool, err error)
 }
 
@@ -146,14 +148,15 @@ const cancelSessionQuery = `UPDATE upload_sessions SET status = 'canceled', upda
 WHERE tenant_id = $1::uuid AND uploader_user_id = $2::uuid AND id = $3::uuid AND status = 'uploading'`
 
 // 仅清理 uploading：merging 会话可能正在读分片，不可与清理并发删盘。
-const listExpiredQuery = `SELECT tenant_id::text, id::text
+const listExpiredQuery = `SELECT tenant_id::text, id::text, status
 FROM upload_sessions
-WHERE expires_at <= $1 AND status = 'uploading'
+WHERE expires_at <= $1 AND status IN ('uploading', 'expired')
 ORDER BY expires_at ASC
 LIMIT $2`
 
 const markExpiredQuery = `UPDATE upload_sessions SET status = 'expired', updated_at = now()
-WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'uploading'`
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'uploading'
+  AND expires_at <= now()`
 
 // PostgresStore 基于唯一 database/sql 连接池存取上传会话。
 type PostgresStore struct {
@@ -392,7 +395,7 @@ func (s *PostgresStore) Cancel(ctx context.Context, tenantID, uploaderUserID, up
 	return nil
 }
 
-// ListExpired 返回 expires_at 不晚于 before 的活跃会话，供后台清理。
+// ListExpired 返回 expires_at 不晚于 before 的 uploading/expired 会话，供后台清理与删盘重试。
 func (s *PostgresStore) ListExpired(ctx context.Context, before time.Time, limit int) ([]*ExpiredSession, error) {
 	if before.IsZero() {
 		return nil, fmt.Errorf("%w: 过期截止时间不能为空", ErrInvalidArgument)
@@ -409,7 +412,7 @@ func (s *PostgresStore) ListExpired(ctx context.Context, before time.Time, limit
 	sessions := make([]*ExpiredSession, 0, limit)
 	for rows.Next() {
 		var e ExpiredSession
-		if err := rows.Scan(&e.TenantID, &e.ID); err != nil {
+		if err := rows.Scan(&e.TenantID, &e.ID, &e.Status); err != nil {
 			return nil, fmt.Errorf("扫描过期上传会话失败: %w", err)
 		}
 		sessions = append(sessions, &e)
@@ -420,7 +423,7 @@ func (s *PostgresStore) ListExpired(ctx context.Context, before time.Time, limit
 	return sessions, nil
 }
 
-// MarkExpired 原子地把仍处于 uploading 的会话标记为 expired。
+// MarkExpired 原子地把已到期且仍处于 uploading 的会话标记为 expired。
 // claimed=false 表示会话已不在 uploading（例如已进入 merging 或已被其它清理抢占），调用方不得删分片。
 func (s *PostgresStore) MarkExpired(ctx context.Context, tenantID, uploadID string) (bool, error) {
 	if err := validateOwners(tenantID, "", uploadID); err != nil {

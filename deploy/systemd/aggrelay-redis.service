@@ -33,7 +33,7 @@ UMask=0077
 RuntimeDirectory=redis
 StateDirectory=redis
 LogsDirectory=redis
-ReadWritePaths=/var/lib/redis /var/log/redis /run/redis
+ReadWritePaths=/var/lib/redis /data/Aggrelay/logs/redis /run/redis
 
 [Install]
 WantedBy=multi-user.target

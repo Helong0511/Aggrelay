@@ -27,8 +27,8 @@ func normalizedQuery() string {
 
 func TestFindByUsernameReturnsUser(t *testing.T) {
 	store, mock := newMockStore(t)
-	rows := sqlmock.NewRows([]string{"id", "tenant_id", "username", "password_hash", "status"}).
-		AddRow("user-1", "tenant-1", "alice", "argon-hash", "active")
+	rows := sqlmock.NewRows([]string{"id", "tenant_id", "username", "password_hash", "status", "security_epoch"}).
+		AddRow("user-1", "tenant-1", "alice", "argon-hash", "active", int64(1))
 	mock.ExpectQuery(normalizedQuery()).WithArgs("tenant-1", "alice").WillReturnRows(rows)
 
 	u, err := store.FindByUsername(context.Background(), "tenant-1", "alice")
@@ -40,6 +40,9 @@ func TestFindByUsernameReturnsUser(t *testing.T) {
 	}
 	if !u.Active() {
 		t.Fatal("active 用户应允许登录")
+	}
+	if u.SecurityEpoch != 1 {
+		t.Fatalf("安全纪元不匹配: %d", u.SecurityEpoch)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("SQL 期望未满足: %v", err)
@@ -138,6 +141,45 @@ func TestDisableNotFound(t *testing.T) {
 	if err := store.Disable(context.Background(), tenantID, userID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("影响行数为 0 应返回 ErrNotFound, got %v", err)
 	}
+}
+
+func TestCheckRejectsDisabledUser(t *testing.T) {
+	store, mock := newMockStore(t)
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	mock.ExpectQuery(`SELECT u.security_epoch, u.status`).
+		WithArgs(tenantID, userID).
+		WillReturnRows(sqlmock.NewRows([]string{"security_epoch", "status", "tenant_active"}).
+			AddRow(int64(1), "disabled", true))
+
+	if err := store.Check(context.Background(), tenantID, userID, 1); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("停用用户的令牌应失效，实际 %v", err)
+	}
+}
+
+func TestCheckRejectsOldEpochAndAllowsCurrent(t *testing.T) {
+	tenantID := "11111111-1111-1111-1111-111111111111"
+	userID := "22222222-2222-2222-2222-222222222222"
+	t.Run("旧令牌", func(t *testing.T) {
+		store, mock := newMockStore(t)
+		mock.ExpectQuery(`SELECT u.security_epoch, u.status`).
+			WithArgs(tenantID, userID).
+			WillReturnRows(sqlmock.NewRows([]string{"security_epoch", "status", "tenant_active"}).
+				AddRow(int64(2), "active", true))
+		if err := store.Check(context.Background(), tenantID, userID, 1); !errors.Is(err, ErrSessionInvalid) {
+			t.Fatalf("旧安全纪元应失效，实际 %v", err)
+		}
+	})
+	t.Run("当前令牌", func(t *testing.T) {
+		store, mock := newMockStore(t)
+		mock.ExpectQuery(`SELECT u.security_epoch, u.status`).
+			WithArgs(tenantID, userID).
+			WillReturnRows(sqlmock.NewRows([]string{"security_epoch", "status", "tenant_active"}).
+				AddRow(int64(2), "active", true))
+		if err := store.Check(context.Background(), tenantID, userID, 2); err != nil {
+			t.Fatalf("当前安全纪元应放行，实际 %v", err)
+		}
+	})
 }
 
 func TestCreateMapsUniqueViolationToConflict(t *testing.T) {

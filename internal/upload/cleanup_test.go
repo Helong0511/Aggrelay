@@ -52,14 +52,19 @@ func (s *cleanupStoreStub) MarkExpired(_ context.Context, _, uploadID string) (b
 }
 
 type cleanupRemoverStub struct {
-	mu    sync.Mutex
-	order *[]string
+	mu       sync.Mutex
+	order    *[]string
+	failOnce map[string]bool
 }
 
 func (r *cleanupRemoverStub) RemoveChunks(_ context.Context, _, uploadID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	*r.order = append(*r.order, "remove:"+uploadID)
+	if r.failOnce[uploadID] {
+		delete(r.failOnce, uploadID)
+		return context.DeadlineExceeded
+	}
 	return nil
 }
 
@@ -94,5 +99,38 @@ func TestCleanupOnceSkipsChunkDeleteWhenClaimLost(t *testing.T) {
 		if step == "remove:"+testUploadID {
 			t.Fatalf("未抢占时不得删分片: %v", store.order)
 		}
+	}
+}
+
+func TestCleanupOnceRetriesChunksForExpiredSession(t *testing.T) {
+	store := &cleanupStoreStub{
+		sessions: []*ExpiredSession{{
+			TenantID: testTenant,
+			ID:       testUploadID,
+			Status:   StatusUploading,
+		}},
+		status: map[string]string{testUploadID: StatusUploading},
+	}
+	remover := &cleanupRemoverStub{
+		order:    &store.order,
+		failOnce: map[string]bool{testUploadID: true},
+	}
+
+	if got := CleanupOnce(context.Background(), store, remover, nil, 10); got != 0 {
+		t.Fatalf("首次删盘失败不应计为成功, got %d", got)
+	}
+	store.sessions[0].Status = StatusExpired
+	if got := CleanupOnce(context.Background(), store, remover, nil, 10); got != 1 {
+		t.Fatalf("已 expired 会话下一轮应重试删盘, got %d", got)
+	}
+
+	removes := 0
+	for _, step := range store.order {
+		if step == "remove:"+testUploadID {
+			removes++
+		}
+	}
+	if removes != 2 {
+		t.Fatalf("删盘失败后应重试，实际调用 %d 次: %v", removes, store.order)
 	}
 }

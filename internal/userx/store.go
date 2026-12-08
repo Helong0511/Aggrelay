@@ -24,14 +24,16 @@ import (
 // SubjectTypes 是用户主体类型的唯一服务端事实源。
 // 平台用户与代理 / 客户 / 下游都是同一张 users 表里的用户，不是不同账号体系。
 var SubjectTypes = []SubjectType{
-	{Name: "platform", Label: "平台用户", Description: "平台侧用户；管理员、财务、营运、操作员是它的角色"},
+	{Name: "platform", Label: "平台用户", Description: "平台侧用户；超级管理员、管理员、财务、营运、操作员是它的角色"},
 	{Name: "agent", Label: "代理", Description: "代理类型的用户，可设置上级归属"},
 	{Name: "customer", Label: "客户", Description: "客户类型的用户，扩展属性记录业务资料"},
 	{Name: "downstream", Label: "下游", Description: "下游类型的用户，与其它用户共用管理入口"},
 }
 
-// PlatformRoles 说明「平台的用户」包含哪些角色；运行时以 GET /api/v1/roles 为准。
-var PlatformRoles = []string{"admin", "member", "viewer", "finance", "operations", "operator"}
+// PlatformRoles 说明平台侧用户可绑定的内置角色；与 authz.BuiltinRoles、sql/07_初始化数据.sql 对齐。
+var PlatformRoles = []string{
+	"admin", "manager", "finance", "operations", "operator", "agent", "customer",
+}
 
 // SubjectType 描述一种用户主体类型。
 type SubjectType struct {
@@ -87,31 +89,31 @@ type ExtensionsInput struct {
 
 // MFAStatus 是谷歌验证码状态，绝不包含密钥密文或挑战票据标识。
 type MFAStatus struct {
-	UserID                  string     `json:"user_id"`
-	TenantID                string     `json:"tenant_id"`
-	Enabled                 bool       `json:"enabled"`
+	UserID   string `json:"user_id"`
+	TenantID string `json:"tenant_id"`
+	Enabled  bool   `json:"enabled"`
 	// HasSecret 表示密钥材料仍在（已绑定或待绑定）。关闭只停用、不删除密钥，
 	// 因此 enabled=false 但 has_secret=true 时仍可用验证码重新开启或强制重置。
-	HasSecret               bool       `json:"has_secret"`
-	HasPending              bool       `json:"has_pending"`
-	ConfirmedAt             *time.Time `json:"confirmed_at"`
-	LastVerifiedAt          *time.Time `json:"last_verified_at"`
-	PendingCreatedAt        *time.Time `json:"pending_created_at"`
-	FailedAttempts          int        `json:"failed_attempts"`
-	LockedUntil             *time.Time `json:"locked_until"`
-	RecoveryCodesRemaining  int        `json:"recovery_codes_remaining"`
-	CreatedAt               time.Time  `json:"created_at"`
-	UpdatedAt               time.Time  `json:"updated_at"`
+	HasSecret              bool       `json:"has_secret"`
+	HasPending             bool       `json:"has_pending"`
+	ConfirmedAt            *time.Time `json:"confirmed_at"`
+	LastVerifiedAt         *time.Time `json:"last_verified_at"`
+	PendingCreatedAt       *time.Time `json:"pending_created_at"`
+	FailedAttempts         int        `json:"failed_attempts"`
+	LockedUntil            *time.Time `json:"locked_until"`
+	RecoveryCodesRemaining int        `json:"recovery_codes_remaining"`
+	CreatedAt              time.Time  `json:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
 // TOTPProvision 只在生成时返回一次，包含明文密钥与恢复码。
 type TOTPProvision struct {
-	Secret        string   `json:"secret"`
-	ProvisioningURI string `json:"provisioning_uri"`
-	RecoveryCodes []string `json:"recovery_codes"`
-	Period        int      `json:"period"`
-	Digits        int      `json:"digits"`
-	ExpiresIn     int      `json:"expires_in"`
+	Secret          string   `json:"secret"`
+	ProvisioningURI string   `json:"provisioning_uri"`
+	RecoveryCodes   []string `json:"recovery_codes"`
+	Period          int      `json:"period"`
+	Digits          int      `json:"digits"`
+	ExpiresIn       int      `json:"expires_in"`
 }
 
 // ExternalIdentity 是用户与其它平台账号的绑定快照。
@@ -736,6 +738,121 @@ func (s *Store) SetMFAEnabled(ctx context.Context, tenantID, userID string, enab
 	return s.GetMFA(ctx, tenantID, userID)
 }
 
+// SecurityMaterial 是超级管理员查看任意用户安全凭据的脱敏/受控快照。
+// 密码永不返回明文（仅 password_set）；恢复码仅存哈希，需重新签发才有明文。
+type SecurityMaterial struct {
+	UserID                 string   `json:"user_id"`
+	TenantID               string   `json:"tenant_id"`
+	PasswordSet            bool     `json:"password_set"`
+	MFAEnabled             bool     `json:"mfa_enabled"`
+	HasTOTPSecret          bool     `json:"has_totp_secret"`
+	TOTPSecret             string   `json:"totp_secret,omitempty"`
+	ProvisioningURI        string   `json:"provisioning_uri,omitempty"`
+	RecoveryCodesRemaining int      `json:"recovery_codes_remaining"`
+	RecoveryCodesNote      string   `json:"recovery_codes_note"`
+	RecoveryCodes          []string `json:"recovery_codes,omitempty"`
+}
+
+// RevealSecurity 供超级管理员查看安全凭据：可解密谷歌验证密钥；密码与恢复码不可回看。
+func (s *Store) RevealSecurity(ctx context.Context, tenantID, userID, issuer string) (*SecurityMaterial, error) {
+	if !validUUID(tenantID) || !validUUID(userID) {
+		return nil, ErrInvalidArgument
+	}
+	if strings.TrimSpace(issuer) == "" {
+		issuer = "Aggrelay"
+	}
+	var passwordHash string
+	var username string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(password_hash, ''), username FROM users
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
+		tenantID, userID).Scan(&passwordHash, &username)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取用户凭据状态失败: %w", err)
+	}
+	out := &SecurityMaterial{
+		UserID:            userID,
+		TenantID:          tenantID,
+		PasswordSet:       passwordHash != "",
+		RecoveryCodesNote: "恢复码仅存哈希，不可回看；请使用 PUT /api/v1/user-security 重新签发",
+	}
+	row := &mfaSecretRow{}
+	err = s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(totp_secret_enc, ''::bytea), COALESCE(pending_secret_enc, ''::bytea),
+         enabled, jsonb_array_length(recovery_codes)
+         FROM user_mfa WHERE user_id = $1::uuid AND tenant_id = $2::uuid`,
+		userID, tenantID).Scan(&row.secret, &row.pending, &out.MFAEnabled, &out.RecoveryCodesRemaining)
+	if err == sql.ErrNoRows {
+		return out, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取谷歌验证材料失败: %w", err)
+	}
+	secretBlob := row.secret
+	if len(secretBlob) == 0 {
+		secretBlob = row.pending
+	}
+	if len(secretBlob) > 0 {
+		out.HasTOTPSecret = true
+		plain, decErr := s.cipher.Decrypt(secretBlob)
+		if decErr != nil {
+			return nil, decErr
+		}
+		out.TOTPSecret = plain
+		out.ProvisioningURI = ProvisioningURI(issuer, username, plain)
+	}
+	return out, nil
+}
+
+// RegenerateRecoveryCodes 重新签发恢复码：旧码立即失效，明文只返回一次。
+func (s *Store) RegenerateRecoveryCodes(ctx context.Context, tenantID, userID string, ch rbac.Change) ([]string, error) {
+	if !validUUID(tenantID) || !validUUID(userID) {
+		return nil, ErrInvalidArgument
+	}
+	plain, hashes, err := GenerateRecoveryCodes(RecoveryCodeCount)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(hashes)
+	if err != nil {
+		return nil, fmt.Errorf("编码恢复码失败: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("开启恢复码重签事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx,
+		`UPDATE user_mfa SET recovery_codes = $3::jsonb, updated_at = NOW()
+         WHERE user_id = $1::uuid AND tenant_id = $2::uuid`,
+		userID, tenantID, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("写入恢复码失败: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return nil, ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET security_epoch = security_epoch + 1
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
+		tenantID, userID); err != nil {
+		return nil, fmt.Errorf("重签恢复码后递增安全纪元失败: %w", err)
+	}
+	ch.Before = map[string]any{"recovery_codes": "hashed"}
+	ch.After = map[string]any{"recovery_codes": RecoveryCodeCount, "regenerated": true}
+	ch.TargetType, ch.TargetID = "user", userID
+	if err := insertChangeTx(ctx, tx, tenantID, ch); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交恢复码重签失败: %w", err)
+	}
+	return plain, nil
+}
+
 // ResetMFA 管理员强制清除密钥、恢复码与绑定状态（设备丢失时的兜底）。
 func (s *Store) ResetMFA(ctx context.Context, tenantID, userID string, ch rbac.Change) error {
 	if !validUUID(tenantID) || !validUUID(userID) {
@@ -755,6 +872,16 @@ func (s *Store) ResetMFA(ctx context.Context, tenantID, userID string, ch rbac.C
 		userID, tenantID)
 	if err != nil {
 		return fmt.Errorf("重置谷歌验证码失败: %w", err)
+	}
+	result, err := tx.ExecContext(ctx,
+		`UPDATE users SET security_epoch = security_epoch + 1
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
+		tenantID, userID)
+	if err != nil {
+		return fmt.Errorf("重置验证码后递增安全纪元失败: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return ErrNotFound
 	}
 	ch.Before = map[string]any{"enabled": before.Enabled,
 		"recovery_codes_remaining": before.RecoveryCodesRemaining}
@@ -793,6 +920,19 @@ func (s *Store) VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code,
 		return fmt.Errorf("开启登录二步事务失败: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	var userStatus string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status FROM users
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL
+         FOR UPDATE`, tenantID, userID).Scan(&userStatus); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUserUnavailable
+		}
+		return fmt.Errorf("锁定登录用户失败: %w", err)
+	}
+	if userStatus != "active" {
+		return ErrUserUnavailable
+	}
 	row, err := readMFARow(ctx, tx, tenantID, userID)
 	if err != nil {
 		return err

@@ -44,7 +44,7 @@ const (
 	// RecoveryCodeCount 是首次绑定时一次性生成的恢复码数量。
 	RecoveryCodeCount = 8
 	// MaxVerifyAttempts / VerifyLockDuration 限制验证码暴力尝试。
-	MaxVerifyAttempts = 5
+	MaxVerifyAttempts  = 5
 	VerifyLockDuration = 5 * time.Minute
 )
 
@@ -67,6 +67,8 @@ var (
 	ErrConflict = errors.New("记录已存在")
 	// ErrProviderUnknown 表示其它平台未在目录登记或已停用。
 	ErrProviderUnknown = errors.New("平台未登记或已停用")
+	// ErrUserUnavailable 表示登录用户已被停用、锁定或删除。
+	ErrUserUnavailable = errors.New("用户不可用")
 )
 
 var base32NoPadding = base32.StdEncoding.WithPadding(base32.NoPadding)

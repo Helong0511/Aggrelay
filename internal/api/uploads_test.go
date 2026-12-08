@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -219,6 +220,24 @@ type uploadFixture struct {
 	sessions *stubUploadStore
 	meta     *stubMetaStore
 	recorder *stubRecorder
+}
+
+// expiringObjectStore 在分片改名成功后立即把会话改为 expired，
+// 固定“落盘完成与最终状态复核之间”的清理竞态。
+type expiringObjectStore struct {
+	*storage.LocalStorage
+	sessions *stubUploadStore
+	uploadID string
+}
+
+func (s *expiringObjectStore) MoveObject(ctx context.Context, srcKey, dstKey string) error {
+	if err := s.LocalStorage.MoveObject(ctx, srcKey, dstKey); err != nil {
+		return err
+	}
+	s.sessions.mu.Lock()
+	s.sessions.sessions[s.uploadID].Status = upload.StatusExpired
+	s.sessions.mu.Unlock()
+	return nil
 }
 
 func newUploadFixture(t *testing.T, chunkSize int64) *uploadFixture {
@@ -461,6 +480,33 @@ func TestPutPartRejectsWrongSizeAndHash(t *testing.T) {
 	fx.putPart(rec, req)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_chunk_hash") {
 		t.Fatalf("分片摘要不符应返回 400，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPutPartCompensatesWhenSessionExpiresAfterMove(t *testing.T) {
+	fx := newUploadFixture(t, 4)
+	uploadID := createUpload(t, fx, 4, "")
+	fx.handler.objects = &expiringObjectStore{
+		LocalStorage: fx.objects,
+		sessions:     fx.sessions,
+		uploadID:     uploadID,
+	}
+
+	rec := httptest.NewRecorder()
+	fx.putPart(rec, newPartRequest(uploadID, 0, []byte("abcd"), "chunk-race-0001"))
+	if rec.Code != http.StatusGone || !strings.Contains(rec.Body.String(), "upload_expired") {
+		t.Fatalf("落盘后会话过期应返回 410，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := fx.objects.HeadObject(context.Background(),
+		chunkObjectKey(testTenantID, uploadID, 0)); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("竞态落盘对象必须被补偿删除，实际错误: %v", err)
+	}
+	parts, err := fx.sessions.ListParts(context.Background(), testTenantID, uploadID)
+	if err != nil {
+		t.Fatalf("查询分片记录失败: %v", err)
+	}
+	if len(parts) != 0 {
+		t.Fatalf("竞态登记记录必须被补偿删除: %+v", parts)
 	}
 }
 

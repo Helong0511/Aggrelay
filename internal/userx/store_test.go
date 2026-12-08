@@ -99,8 +99,7 @@ func TestSetExtensionsRejectsInvalidSubjectAndCrossTenantParent(t *testing.T) {
 		t.Fatalf("未登记的主体类型必须被拒绝: %v", err)
 	}
 	if _, err := store.SetExtensions(context.Background(), testTenant, testUser,
-		ExtensionsInput{SubjectType: "platform", ParentUserID: testUser}, rbacChange());
-		!errors.Is(err, ErrInvalidArgument) {
+		ExtensionsInput{SubjectType: "platform", ParentUserID: testUser}, rbacChange()); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("不能把用户设为自己的上级: %v", err)
 	}
 }
@@ -122,6 +121,9 @@ func TestResetMFACommitsWithAudit(t *testing.T) {
 		}))
 	mock.ExpectExec("DELETE FROM user_mfa").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE users SET security_epoch = security_epoch \\+ 1").
+		WithArgs(testTenant, testUser).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO audit_logs").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -142,6 +144,9 @@ func TestVerifyLoginMFARejectsReusedChallenge(t *testing.T) {
 	defer db.Close()
 	store := NewStore(db, nil)
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT status FROM users").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("active"))
 	mock.ExpectQuery("SELECT COALESCE").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"secret", "pending", "pending_at", "enabled", "failed", "locked",
@@ -158,6 +163,29 @@ func TestVerifyLoginMFARejectsReusedChallenge(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("缺少回滚: %v", err)
+	}
+}
+
+func TestVerifyLoginMFARejectsUnavailableUserUnderLock(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := NewStore(db, nil)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT status FROM users").
+		WithArgs(testTenant, testUser).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("disabled"))
+	mock.ExpectRollback()
+
+	err = store.VerifyLoginMFA(context.Background(), testTenant, testUser,
+		"fresh-jti", "123456", "", time.Now())
+	if !errors.Is(err, ErrUserUnavailable) {
+		t.Fatalf("事务锁定后发现用户不可用必须拒绝登录: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("事务顺序不符合预期: %v", err)
 	}
 }
 

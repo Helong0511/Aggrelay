@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -53,17 +54,31 @@ redis.call('PEXPIRE', KEYS[1], ttl)
 return allowed
 `
 
+// FailureMode 描述 Redis 不可用时的降级策略。
+type FailureMode int
+
+const (
+	// FailureFallback 降级到进程内令牌桶（多实例时额度近似放大为 N 倍）。
+	FailureFallback FailureMode = iota
+	// FailureClosed 直接失败关闭，由中间件返回 503，适合登录/MFA 等高风险端点。
+	FailureClosed
+)
+
+// ErrRedisUnavailable 表示共享限流后端不可用且策略为失败关闭。
+var ErrRedisUnavailable = errors.New("共享限流服务不可用")
+
 // RedisLimiter 使用 Redis 共享令牌桶，多实例之间共享同一份计数。
-// Redis 故障时降级为进程内令牌桶，保证登录接口仍可用但保护强度下降。
+// 默认在 Redis 故障时降级为进程内令牌桶；登录等认证端点应使用 FailureClosed。
 // 连续失败达到阈值后熔断，冷却期内不再访问 Redis，避免故障期间请求反复等待超时。
 type RedisLimiter struct {
-	runner   ScriptRunner
-	fallback *Limiter
-	prefix   string
-	rate     float64
-	burst    float64
-	ttl      time.Duration
-	breaker  redisBreaker
+	runner      ScriptRunner
+	fallback    *Limiter
+	prefix      string
+	rate        float64
+	burst       float64
+	ttl         time.Duration
+	failureMode FailureMode
+	breaker     redisBreaker
 
 	logMu   sync.Mutex
 	lastLog time.Time
@@ -85,35 +100,53 @@ func NewRedis(runner ScriptRunner, ratePerSecond float64, burst, maxKeys int, pr
 		return nil, err
 	}
 	return &RedisLimiter{
-		runner:   runner,
-		fallback: fallback,
-		prefix:   prefix,
-		rate:     ratePerSecond,
-		burst:    float64(burst),
-		ttl:      refillTTL(ratePerSecond, burst),
-		now:      time.Now,
+		runner:      runner,
+		fallback:    fallback,
+		prefix:      prefix,
+		rate:        ratePerSecond,
+		burst:       float64(burst),
+		ttl:         refillTTL(ratePerSecond, burst),
+		failureMode: FailureFallback,
+		now:         time.Now,
 	}, nil
 }
 
-// AllowContext 在 Redis 中原子消耗一个令牌。Redis 熔断打开或脚本执行失败时降级到进程内限流，
-// 并返回 nil 错误，调用方无需区分具体限流实现。
+// WithFailureMode 设置 Redis 故障策略；返回同一实例便于链式配置。
+func (r *RedisLimiter) WithFailureMode(mode FailureMode) *RedisLimiter {
+	if r == nil {
+		return nil
+	}
+	r.failureMode = mode
+	return r
+}
+
+// AllowContext 在 Redis 中原子消耗一个令牌。
+// FailureFallback：熔断或脚本失败时降级到进程内限流并返回 nil 错误。
+// FailureClosed：熔断或脚本失败时返回 ErrRedisUnavailable，由中间件 503 失败关闭。
 func (r *RedisLimiter) AllowContext(ctx context.Context, key string) (bool, error) {
 	if key == "" {
 		return false, nil
 	}
 	now := r.now()
 	if !r.breaker.allow(now) {
-		return r.fallback.Allow(key), nil
+		return r.onFailure(key, fmt.Errorf("限流熔断打开"))
 	}
 	allowed, err := r.runner.EvalInt(ctx, tokenBucketScript, []string{r.prefix + key},
 		r.rate, r.burst, r.ttl.Milliseconds())
 	if err != nil {
 		r.breaker.failure(now)
-		r.logDegraded(err)
-		return r.fallback.Allow(key), nil
+		return r.onFailure(key, err)
 	}
 	r.breaker.success()
 	return allowed == 1, nil
+}
+
+func (r *RedisLimiter) onFailure(key string, cause error) (bool, error) {
+	r.logDegraded(cause)
+	if r.failureMode == FailureClosed {
+		return false, fmt.Errorf("%w: %v", ErrRedisUnavailable, cause)
+	}
+	return r.fallback.Allow(key), nil
 }
 
 // FallbackLen 返回降级限流器中的桶数量，仅用于测试与诊断。

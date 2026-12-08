@@ -109,6 +109,23 @@ func TestRedisLimiterRejectsEmptyKeyWithoutRedis(t *testing.T) {
 	}
 }
 
+func TestRedisLimiterFailClosedOnRedisFailure(t *testing.T) {
+	runner := &fakeRunner{err: errors.New("connection refused")}
+	limiter, err := NewRedis(runner, 0.1, 1, 10, "test:rl:")
+	if err != nil {
+		t.Fatalf("构造 Redis 限流器失败: %v", err)
+	}
+	limiter.WithFailureMode(FailureClosed)
+
+	allowed, err := limiter.AllowContext(context.Background(), "203.0.113.7")
+	if allowed || !errors.Is(err, ErrRedisUnavailable) {
+		t.Fatalf("失败关闭应拒绝并返回 ErrRedisUnavailable, allowed=%v err=%v", allowed, err)
+	}
+	if limiter.FallbackLen() != 0 {
+		t.Fatal("失败关闭模式不得写入进程内降级桶")
+	}
+}
+
 func TestNewRedisRejectsInvalidConfig(t *testing.T) {
 	cases := []struct {
 		name   string

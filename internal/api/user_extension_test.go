@@ -12,6 +12,7 @@ import (
 
 	"aggrelay/internal/auth"
 	"aggrelay/internal/rbac"
+	"aggrelay/internal/user"
 	"aggrelay/internal/userx"
 )
 
@@ -57,6 +58,12 @@ func (f *fakeExtensionStore) SetMFAEnabled(_ context.Context, _, _ string, enabl
 }
 func (f *fakeExtensionStore) ResetMFA(context.Context, string, string, rbac.Change) error {
 	return nil
+}
+func (f *fakeExtensionStore) RevealSecurity(context.Context, string, string, string) (*userx.SecurityMaterial, error) {
+	return &userx.SecurityMaterial{PasswordSet: true, RecoveryCodesNote: "hashed"}, nil
+}
+func (f *fakeExtensionStore) RegenerateRecoveryCodes(context.Context, string, string, rbac.Change) ([]string, error) {
+	return []string{"AAA", "BBB"}, nil
 }
 func (f *fakeExtensionStore) MFAEnabled(context.Context, string, string) (bool, error) {
 	return false, nil
@@ -185,8 +192,7 @@ func TestExtensionHappyPaths(t *testing.T) {
 	if store.lastSubject.SubjectType != "downstream" || store.lastSubject.Profile["tier"] != "gold" {
 		t.Fatalf("主体类型与扩展属性未透传: %+v", store.lastSubject)
 	}
-	if w := put(h.GenerateTOTP, http.MethodPost, "/api/v1/users/x/mfa/totp", `{}`, vars);
-		w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), "provisioning_uri") {
+	if w := put(h.GenerateTOTP, http.MethodPost, "/api/v1/users/x/mfa/totp", `{}`, vars); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), "provisioning_uri") {
 		t.Fatalf("生成密钥响应异常: %d %s", w.Code, w.Body.String())
 	}
 	if w := put(h.SetMFAEnabled, http.MethodPut, "/api/v1/users/x/mfa",
@@ -195,8 +201,7 @@ func TestExtensionHappyPaths(t *testing.T) {
 	}
 	identityVars := map[string]string{"id": testTargetUserID}
 	if w := put(h.CreateExternalIdentity, http.MethodPost, "/api/v1/users/x/external-identities",
-		`{"provider":"github","provider_user_id":"octocat","email":"octo@example.com"}`, identityVars);
-		w.Code != http.StatusCreated {
+		`{"provider":"github","provider_user_id":"octocat","email":"octo@example.com"}`, identityVars); w.Code != http.StatusCreated {
 		t.Fatalf("登记第三方账号失败: %d %s", w.Code, w.Body.String())
 	}
 	if store.lastIdentity.Provider != "github" || store.lastIdentity.ProviderUserID != "octocat" {
@@ -220,5 +225,45 @@ func TestMFAChallengeRejectsInvalidTicket(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_credentials") {
 		t.Fatalf("伪造票据必须以统一凭据错误拒绝: %d %s", w.Code, w.Body.String())
+	}
+}
+
+type stubUserFinder struct {
+	user *user.User
+	err  error
+}
+
+func (s stubUserFinder) FindByID(context.Context, string, string) (*user.User, error) {
+	return s.user, s.err
+}
+
+func TestMFAChallengeRechecksActiveUserBeforeToken(t *testing.T) {
+	tickets, err := userx.NewTicketManager(strings.Repeat("z", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := tickets.Issue(testTenantID, testTargetUserID, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := &stubIssuer{token: "must-not-issue"}
+	h, err := NewMFAChallengeHandler(&fakeExtensionStore{}, tickets, issuer, time.Hour, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.WithUsers(stubUserFinder{user: &user.User{
+		ID: testTargetUserID, TenantID: testTenantID, Username: "alice", Status: "disabled",
+	}})
+
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/mfa/challenge",
+		strings.NewReader(`{"challenge_token":"`+ticket+`","code":"123456"}`))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_credentials") {
+		t.Fatalf("MFA 验证后用户已停用必须拒绝登录: %d %s", w.Code, w.Body.String())
+	}
+	if issuer.tenant != "" {
+		t.Fatal("用户不可用时不得签发访问令牌")
 	}
 }

@@ -71,6 +71,8 @@ jobs:
         run: node --test tests/gates/user-extensions.test.mjs
       - name: G17 全量数据库基线与迁移同源门禁
         run: node --test tests/gates/sql-baseline.test.mjs
+      - name: G18 平台模块目录与双轨边界门禁
+        run: node --test tests/gates/platform-modules.test.mjs
       - name: 高优先级修复验收矩阵门禁
         run: node --test tests/gates/acceptance-matrix.test.mjs
       - name: 前端幂等键重试复用门禁

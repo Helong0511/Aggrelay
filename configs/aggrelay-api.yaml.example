@@ -34,10 +34,17 @@ MaxConns: 128
 MaxBytes: 104857600
 CpuThreshold: 900
 
+# 本地联调可用 Mode: console；生产档位配置见 configs/profiles/*.yaml，
+# 统一写入部署目录 /data/Aggrelay/logs/app（按类别分目录，见生产部署指南）。
 Log:
   Level: info
   Mode: console
   Encoding: json
+  # Mode: file
+  # Path: /data/Aggrelay/logs/app
+  # KeepDays: 14
+  # Compress: true
+  # Rotation: daily
 
 Database:
   Host: 127.0.0.1

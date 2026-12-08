@@ -20,6 +20,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"aggrelay/internal/authz"
+	"aggrelay/internal/user"
 )
 
 var (
@@ -168,11 +171,19 @@ type AuditQuery struct {
 
 // Store 基于唯一 database/sql 连接池提供可配置设置读写。
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	version *authz.PolicyVersion
 }
 
 // NewStore 构造设置存储。
-func NewStore(db *sql.DB) *Store { return &Store{db: db} }
+func NewStore(db *sql.DB) *Store {
+	return &Store{db: db, version: authz.NewPolicyVersion(db)}
+}
+
+// Create 保留旧用户创建存储接口；新管理端应使用 CreateUserWithRoles。
+func (s *Store) Create(ctx context.Context, u *user.User) error {
+	return user.NewPostgresStore(s.db).Create(ctx, u)
+}
 
 func validUUID(raw string) bool {
 	_, err := uuid.Parse(strings.TrimSpace(raw))
@@ -475,6 +486,62 @@ locale, timezone, notes, status, must_change_password, failed_login_attempts,
 roles, last_login_at, password_changed_at, created_at, updated_at FROM v_user_settings
 WHERE tenant_id = $1 AND user_id = $2`
 
+// CreateUserWithRoles 在一个事务内创建用户、写入详细设置、绑定角色并记录审计。
+func (s *Store) CreateUserWithRoles(ctx context.Context, u *user.User, in UserInput,
+	roles []string, ch Change) (*UserSettings, error) {
+	if u == nil || !validUUID(u.ID) || !validUUID(u.TenantID) ||
+		strings.TrimSpace(u.Username) == "" || strings.TrimSpace(u.PasswordHash) == "" ||
+		!validUserInput(in) || !validRoleList(roles) {
+		return nil, ErrInvalidArgument
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("开启用户创建事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := assertRolesDefinedTx(ctx, tx, u.TenantID, roles); err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO users
+         (id, tenant_id, username, password_hash, status, display_name, email, phone,
+          locale, timezone, notes, must_change_password)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		u.ID, u.TenantID, u.Username, u.PasswordHash, in.Status, in.DisplayName, in.Email,
+		in.Phone, in.Locale, in.Timezone, in.Notes, in.MustChangePassword)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, ErrConflict
+		}
+		return nil, fmt.Errorf("创建用户失败: %w", err)
+	}
+	if err := replaceUserRolesTx(ctx, tx, u.TenantID, u.ID, roles); err != nil {
+		return nil, err
+	}
+	ch.Before = nil
+	ch.After = map[string]any{
+		"username": u.Username, "display_name": in.DisplayName, "email": in.Email,
+		"status": in.Status, "roles": roles,
+	}
+	ch.TargetType, ch.TargetID = "user", u.ID
+	if err := insertAuditTx(ctx, tx, u.TenantID, ch); err != nil {
+		return nil, err
+	}
+	if len(roles) > 0 {
+		if _, err := s.version.BumpTx(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	created, err := scanUser(tx.QueryRowContext(ctx, userSettingsSelect, u.TenantID, u.ID))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交用户创建失败: %w", err)
+	}
+	return created, nil
+}
+
 // GetUser 返回单个用户的完整可配置设置。
 func (s *Store) GetUser(ctx context.Context, tenantID, userID string) (*UserSettings, error) {
 	if !validUUID(tenantID) || !validUUID(userID) {
@@ -548,7 +615,9 @@ func (s *Store) UpdateUser(ctx context.Context, tenantID, userID string, in User
 	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE users SET display_name = $3, email = $4, phone = $5, locale = $6,
-         timezone = $7, notes = $8, status = $9, must_change_password = $10
+         timezone = $7, notes = $8, status = $9, must_change_password = $10,
+         security_epoch = security_epoch +
+           CASE WHEN status = 'active' AND $9 <> 'active' THEN 1 ELSE 0 END
          WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
 		tenantID, userID, in.DisplayName, in.Email, in.Phone, in.Locale, in.Timezone,
 		in.Notes, in.Status, in.MustChangePassword)
@@ -566,6 +635,67 @@ func (s *Store) UpdateUser(ctx context.Context, tenantID, userID string, in User
 	return s.GetUser(ctx, tenantID, userID)
 }
 
+// UpdateUserWithRoles 在一个事务内更新用户设置、替换角色并写一条完整审计快照。
+func (s *Store) UpdateUserWithRoles(ctx context.Context, tenantID, userID string,
+	in UserInput, roles []string, ch Change) (*UserSettings, error) {
+	if !validUUID(tenantID) || !validUUID(userID) || !validUserInput(in) || !validRoleList(roles) {
+		return nil, ErrInvalidArgument
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("开启用户与角色设置事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var lockedID string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT id::text FROM users
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL
+         FOR UPDATE`, tenantID, userID).Scan(&lockedID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("锁定用户行失败: %w", err)
+	}
+	before, err := scanUser(tx.QueryRowContext(ctx, userSettingsSelect, tenantID, userID))
+	if err != nil {
+		return nil, err
+	}
+	if err := assertRolesDefinedTx(ctx, tx, tenantID, roles); err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx,
+		`UPDATE users SET display_name = $3, email = $4, phone = $5, locale = $6,
+         timezone = $7, notes = $8, status = $9, must_change_password = $10,
+         security_epoch = security_epoch +
+           CASE WHEN status = 'active' AND $9 <> 'active' THEN 1 ELSE 0 END
+         WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
+		tenantID, userID, in.DisplayName, in.Email, in.Phone, in.Locale, in.Timezone,
+		in.Notes, in.Status, in.MustChangePassword)
+	if err != nil {
+		return nil, fmt.Errorf("修改用户设置失败: %w", err)
+	}
+	if err := replaceUserRolesTx(ctx, tx, tenantID, userID, roles); err != nil {
+		return nil, err
+	}
+	ch.Before = before
+	ch.After = map[string]any{"settings": in, "roles": roles}
+	ch.TargetType, ch.TargetID = "user", userID
+	if err := insertAuditTx(ctx, tx, tenantID, ch); err != nil {
+		return nil, err
+	}
+	if _, err := s.version.BumpTx(ctx, tx); err != nil {
+		return nil, err
+	}
+	updated, err := scanUser(tx.QueryRowContext(ctx, userSettingsSelect, tenantID, userID))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交用户与角色设置失败: %w", err)
+	}
+	return updated, nil
+}
+
 // SetPassword 在事务内重置密码哈希并记录审计（不记录明文或哈希）。
 func (s *Store) SetPassword(ctx context.Context, tenantID, userID, passwordHash string, ch Change) error {
 	if !validUUID(tenantID) || !validUUID(userID) || strings.TrimSpace(passwordHash) == "" {
@@ -578,7 +708,8 @@ func (s *Store) SetPassword(ctx context.Context, tenantID, userID, passwordHash 
 	defer func() { _ = tx.Rollback() }()
 	result, err := tx.ExecContext(ctx,
 		`UPDATE users SET password_hash = $3, password_changed_at = now(),
-         must_change_password = false, failed_login_attempts = 0, locked_until = NULL
+         must_change_password = false, failed_login_attempts = 0, locked_until = NULL,
+         security_epoch = security_epoch + 1
          WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL`,
 		tenantID, userID, passwordHash)
 	if err != nil {
@@ -598,13 +729,8 @@ func (s *Store) SetPassword(ctx context.Context, tenantID, userID, passwordHash 
 
 // SetUserRoles 在单事务内替换某用户的全部角色绑定（g 规则）。
 func (s *Store) SetUserRoles(ctx context.Context, tenantID, userID string, roles []string, ch Change) error {
-	if !validUUID(tenantID) || !validUUID(userID) || len(roles) > 32 {
+	if !validUUID(tenantID) || !validUUID(userID) || !validRoleList(roles) {
 		return ErrInvalidArgument
-	}
-	for _, role := range roles {
-		if !validRoleName(role) {
-			return ErrInvalidArgument
-		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -618,6 +744,54 @@ func (s *Store) SetUserRoles(ctx context.Context, tenantID, userID string, roles
 	if err != nil {
 		return err
 	}
+	if err := replaceUserRolesTx(ctx, tx, tenantID, userID, roles); err != nil {
+		return err
+	}
+	ch.Before, ch.After = map[string]any{"roles": before}, map[string]any{"roles": roles}
+	ch.TargetType, ch.TargetID = "user", userID
+	if err := insertAuditTx(ctx, tx, tenantID, ch); err != nil {
+		return err
+	}
+	if _, err := s.version.BumpTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func validRoleList(roles []string) bool {
+	if len(roles) > 32 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(roles))
+	for _, role := range roles {
+		if !validRoleName(role) {
+			return false
+		}
+		if _, exists := seen[role]; exists {
+			return false
+		}
+		seen[role] = struct{}{}
+	}
+	return true
+}
+
+func assertRolesDefinedTx(ctx context.Context, tx *sql.Tx, tenantID string, roles []string) error {
+	for _, role := range roles {
+		var defined bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM roles
+             WHERE tenant_id = $1::uuid AND name = $2 AND enabled AND deleted_at IS NULL)`,
+			tenantID, role).Scan(&defined); err != nil {
+			return fmt.Errorf("校验角色定义失败: %w", err)
+		}
+		if !defined {
+			return ErrInvalidArgument
+		}
+	}
+	return nil
+}
+
+func replaceUserRolesTx(ctx context.Context, tx *sql.Tx, tenantID, userID string, roles []string) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM casbin_rule WHERE ptype = 'g' AND v0 = $1 AND v2 = $2`,
 		userID, tenantID); err != nil {
@@ -631,12 +805,7 @@ func (s *Store) SetUserRoles(ctx context.Context, tenantID, userID string, roles
 			return fmt.Errorf("写入角色绑定失败: %w", err)
 		}
 	}
-	ch.Before, ch.After = map[string]any{"roles": before}, map[string]any{"roles": roles}
-	ch.TargetType, ch.TargetID = "user", userID
-	if err := insertAuditTx(ctx, tx, tenantID, ch); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 // SetRolePermissions 在单事务内替换某角色的全部权限策略（p 规则）。
@@ -702,6 +871,9 @@ func (s *Store) SetRolePermissions(ctx context.Context, tenantID, role string,
 		map[string]any{"role": role, "policies": policies}
 	ch.TargetType, ch.TargetID = "role", role
 	if err := insertAuditTx(ctx, tx, tenantID, ch); err != nil {
+		return err
+	}
+	if _, err := s.version.BumpTx(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

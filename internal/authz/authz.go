@@ -9,14 +9,19 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/casbin/casbin/v3"
 	"github.com/casbin/casbin/v3/model"
 	"github.com/casbin/casbin/v3/persist"
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
 //go:embed model.conf
 var modelText string
+
+// DefaultSyncInterval 是多实例策略版本轮询的默认间隔。
+const DefaultSyncInterval = 2 * time.Second
 
 var (
 	// ErrEmptyTenant 表示租户标识为空。
@@ -31,9 +36,11 @@ var (
 
 // Enforcer 以租户 domain 隔离角色和策略，未匹配任何策略时默认拒绝。
 type Enforcer struct {
-	mu      sync.RWMutex
-	e       *casbin.Enforcer
-	adapter persist.Adapter
+	mu           sync.RWMutex
+	e            *casbin.Enforcer
+	adapter      persist.Adapter
+	version      *PolicyVersion
+	localVersion int64
 }
 
 // New 使用内置模型构造纯内存授权器，初始没有任何策略，写操作不持久化。
@@ -57,7 +64,11 @@ func NewWithAdapter(adapter persist.Adapter) (*Enforcer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化授权器失败: %w", err)
 	}
-	return &Enforcer{e: e, adapter: adapter}, nil
+	enforcer := &Enforcer{e: e, adapter: adapter}
+	if provider, ok := adapter.(interface{ PolicyVersion() *PolicyVersion }); ok {
+		enforcer.version = provider.PolicyVersion()
+	}
+	return enforcer, nil
 }
 
 // GrantRole 在指定租户内为用户绑定角色，角色不能跨租户复用。
@@ -205,27 +216,39 @@ func (a *Enforcer) ListPolicies(tenantID string) ([]Policy, error) {
 }
 
 // 系统内置角色。角色名固定，避免拼写错误产生无策略的空角色。
+// admin = 超级管理员（最高权限，含任意用户安全凭据查看/重置）。
 const (
-	RoleAdmin  = "admin"
+	RoleAdmin      = "admin"
+	RoleManager    = "manager"
+	RoleFinance    = "finance"
+	RoleOperations = "operations"
+	RoleOperator   = "operator"
+	RoleAgent      = "agent"
+	RoleCustomer   = "customer"
+	// 历史角色：0024 起软删除，仅用于读取旧绑定兼容。
 	RoleMember = "member"
 	RoleViewer = "viewer"
 )
 
-// IsKnownRole 判断角色是否为内置角色。
+// IsKnownRole 判断角色是否为内置角色（含历史 member/viewer）。
 // 阶段 8 起角色可由租户自定义；本函数只用于「内置角色」判定与缺省回退，
 // 不能作为写入口的唯一白名单（写入口改用 RoleCatalog 查库）。
 func IsKnownRole(role string) bool {
 	switch role {
-	case RoleAdmin, RoleMember, RoleViewer:
+	case RoleAdmin, RoleManager, RoleFinance, RoleOperations,
+		RoleOperator, RoleAgent, RoleCustomer, RoleMember, RoleViewer:
 		return true
 	default:
 		return false
 	}
 }
 
-// BuiltinRoles 返回全部内置角色名，供迁移回填与门禁比对使用。
+// BuiltinRoles 返回当前生效的七个内置角色名，供迁移回填与门禁比对使用。
 func BuiltinRoles() []string {
-	return []string{RoleAdmin, RoleMember, RoleViewer}
+	return []string{
+		RoleAdmin, RoleManager, RoleFinance, RoleOperations,
+		RoleOperator, RoleAgent, RoleCustomer,
+	}
 }
 
 // RolesForUser 直接返回用户在指定租户内的角色绑定，不依赖权限策略。
@@ -258,6 +281,7 @@ func (a *Enforcer) RolesForUser(tenantID, userID string) ([]string, error) {
 
 // Reload 从适配器重新加载全部策略，使事务化直写 casbin_rule 的变更立即生效。
 // 纯内存模式（无适配器）没有外部事实源，直接返回 nil。
+// 若已接入策略版本表，同时刷新本地版本，避免写实例随后被 SyncLoop 重复全量加载。
 func (a *Enforcer) Reload() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -267,7 +291,71 @@ func (a *Enforcer) Reload() error {
 	if err := a.e.LoadPolicy(); err != nil {
 		return fmt.Errorf("重新加载授权策略失败: %w", err)
 	}
+	if a.version != nil {
+		if current, err := a.version.Current(context.Background()); err == nil {
+			a.localVersion = current
+		}
+	}
 	return nil
+}
+
+// SyncFromDB 在数据库版本领先本地版本时重新加载策略。
+func (a *Enforcer) SyncFromDB(ctx context.Context) error {
+	if a.version == nil {
+		return nil
+	}
+	current, err := a.version.Current(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.RLock()
+	local := a.localVersion
+	a.mu.RUnlock()
+	if current <= local {
+		return nil
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if current <= a.localVersion {
+		return nil
+	}
+	if a.adapter == nil {
+		a.localVersion = current
+		return nil
+	}
+	if err := a.e.LoadPolicy(); err != nil {
+		return fmt.Errorf("按版本重新加载授权策略失败: %w", err)
+	}
+	a.localVersion = current
+	return nil
+}
+
+// StartSyncLoop 周期轮询策略版本，直到上下文取消。
+func (a *Enforcer) StartSyncLoop(ctx context.Context, interval time.Duration) {
+	if a == nil || a.version == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = DefaultSyncInterval
+	}
+	sync := func() {
+		if err := a.SyncFromDB(ctx); err != nil && ctx.Err() == nil {
+			// 授权同步失败不终止服务；保留旧策略并在下一轮重试。
+			logx.WithContext(ctx).Errorf("同步 Casbin 策略失败: %v", err)
+		}
+	}
+	sync()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			sync()
+		}
+	}
 }
 
 // PermissionsForUser 返回用户在指定租户内通过角色获得的全部权限。

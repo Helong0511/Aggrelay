@@ -4,7 +4,7 @@
 --
 -- 【事实源】deploy/migrations/0016 §1/§8 与 0018 §8：
 --   0016 建立 aggrelay_set_updated_at() 并为 8 张表挂载 BEFORE UPDATE 触发器，
---   0018 复用同一函数再为 3 张新表挂载；本文件合并为 1 个函数 + 11 个事件。
+--   0018 复用同一函数再为 3 张新表挂载；本文件合并为 1 个函数 + 12 个事件。
 --
 -- 【PostgreSQL 的「事件」到底是什么】
 --   1. DML 事件触发器（本文件实际启用）：BEFORE UPDATE FOR EACH ROW，统一维护 updated_at。
@@ -43,7 +43,7 @@ COMMENT ON FUNCTION aggrelay_set_updated_at() IS
     '统一 BEFORE UPDATE 事件：把 NEW.updated_at 置为数据库当前 UTC 时间';
 
 -- ----------------------------------------------------------------------------
--- 2. 11 个 DML 事件（BEFORE UPDATE / FOR EACH ROW）
+-- 2. 12 个 DML 事件（BEFORE UPDATE / FOR EACH ROW）
 --    覆盖所有带 updated_at 列的表；无 updated_at 的表（如 files、audit_logs、
 --    notifications、sys_*、upload_parts、task_receipts）不挂载，避免误改列。
 -- ----------------------------------------------------------------------------
@@ -54,7 +54,8 @@ BEGIN
     FOREACH target IN ARRAY ARRAY[
         'users', 'tenants', 'registration_requests', 'tasks',
         'upload_sessions', 'roles', 'permission_catalog', 'casbin_rule',
-        'user_mfa', 'external_identity_providers', 'user_external_identities'
+        'user_mfa', 'external_identity_providers', 'user_external_identities',
+        'platform_modules'
     ] LOOP
         IF to_regclass('public.' || target) IS NOT NULL THEN
             EXECUTE format(

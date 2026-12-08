@@ -219,16 +219,15 @@ function onTimezoneChange(tz) {
 }
 
 function showMeInfo() {
-  // 此处 HTML 仅用于排版固定字段，不含译文插值；翻译一律经 t() 后由 Vue 文本节点渲染。
-  ElMessageBox.alert(
-    `<div style="line-height:2;font-size:13px">
-       <div>${t('usernameField')}：<b>${auth.username || '—'}</b></div>
-       <div>${t('tokenExpiry')}：${formatDateTime(auth.user?.expires_at)}</div>
-       <div>${t('displayTimezone')}：${currentTimezone.value}</div>
-     </div>`,
-    t('accountTitle'),
-    { dangerouslyUseHTMLString: true, confirmButtonText: t('okText') }
-  )
+  // 纯文本拼接，禁止 dangerouslyUseHTMLString，避免用户名字段日后扩展时引入 XSS。
+  const lines = [
+    `${t('usernameField')}：${auth.username || '—'}`,
+    `${t('tokenExpiry')}：${formatDateTime(auth.user?.expires_at)}`,
+    `${t('displayTimezone')}：${currentTimezone.value}`
+  ]
+  ElMessageBox.alert(lines.join('\n'), t('accountTitle'), {
+    confirmButtonText: t('okText')
+  })
 }
 
 async function handleLogout() {

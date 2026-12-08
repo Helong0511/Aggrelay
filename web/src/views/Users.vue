@@ -371,7 +371,7 @@ const roleOptions = ref(ROLES.map((name) => ({ name, display_name: '' })))
 const subjectTypes = ref([])
 const selectedUsers = ref([])
 const userTableRef = ref(null)
-const bulkRole = ref('member')
+const bulkRole = ref('customer')
 const bulking = ref(false)
 const bulkResult = ref(null)
 
@@ -428,9 +428,18 @@ function roleLabel(value) {
   const name = typeof value === 'string' ? value : value.name
   const label = typeof value === 'string' ? '' : value.display_name
   if (label) return label
-  return { admin: t('管理员'), member: t('成员'), viewer: t('只读') }[name] || name
+  return {
+    admin: t('超级管理员'), manager: t('管理员'), finance: t('财务'),
+    operations: t('营运'), operator: t('操作员'), agent: t('代理'), customer: t('客户'),
+    member: t('成员'), viewer: t('只读')
+  }[name] || name
 }
-function roleTagType(value) { return { admin: 'danger', member: 'primary', viewer: 'info' }[value] || 'info' }
+function roleTagType(value) {
+  return {
+    admin: 'danger', manager: 'warning', finance: 'success', operations: 'success',
+    operator: 'primary', agent: 'info', customer: 'info', member: 'primary', viewer: 'info'
+  }[value] || 'info'
+}
 function statusLabel(value) {
   return { active: t('正常'), disabled: t('停用'), locked: t('锁定') }[value] || value
 }
@@ -654,7 +663,8 @@ function userSettingsPayload() {
     timezone: detailForm.timezone.trim() || 'UTC',
     notes: detailForm.notes.trim(),
     status: detailForm.status,
-    must_change_password: detailForm.must_change_password
+    must_change_password: detailForm.must_change_password,
+    roles: [...detailForm.roles]
   }
 }
 
@@ -663,9 +673,8 @@ async function saveDetail() {
   detailSaving.value = true
   try {
     const updated = await api.put(`/api/v1/users/${detailUser.value.id}`, userSettingsPayload())
-    await api.put(`/api/v1/users/${detailUser.value.id}/roles`, { roles: detailForm.roles })
-    notify.success(t('用户设置已保存'))
     detailUser.value = { ...detailUser.value, ...updated }
+    notify.success(t('用户设置已保存'))
     await Promise.all([loadRoles(), loadActivities(detailUser.value.id)])
     reloadUsers()
   } catch {
@@ -710,20 +719,14 @@ async function create() {
   if (createForm.password.length < 8) { notify.warning(t('初始密码至少 8 个字符')); return }
   creating.value = true
   try {
-    const res = await api.post('/api/v1/users', { username, password: createForm.password })
-    const userID = res.user_id
-    if (userID && (createForm.display_name || createForm.email)) {
-      await api.put(`/api/v1/users/${userID}`, {
-        display_name: createForm.display_name.trim(),
-        email: createForm.email.trim(),
-        phone: '', locale: 'zh-CN', timezone: 'UTC', notes: '',
-        status: 'active', must_change_password: false
-      })
-    }
-    if (userID && createForm.role) {
-      await api.put(`/api/v1/users/${userID}/roles`, { roles: [createForm.role] })
-    }
-    notify.success(t('用户「{p0}」已创建，可在列表中分配角色', { p0: username }))
+    await api.post('/api/v1/users', {
+      username,
+      password: createForm.password,
+      display_name: createForm.display_name.trim(),
+      email: createForm.email.trim(),
+      roles: createForm.role ? [createForm.role] : []
+    })
+    notify.success(t('用户「{p0}」已创建', { p0: username }))
     createVisible.value = false
     reloadUsers()
     await loadRoles()

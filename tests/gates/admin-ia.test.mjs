@@ -119,7 +119,7 @@ test("G14-01 导航单一注册表：结构完整、分组有序、菜单/路由
     }
   }
   assert.equal(navigationGroups([]).length, 0, "无可见项时不得渲染空分组");
-  assert.equal(findNavItem("/users")?.permission.action, "POST");
+  assert.equal(findNavItem("/users")?.permission.action, "GET");
   assert.equal(findNavItem("/not-exist"), null);
 
   // isNavVisible：无权隐藏、有权显示、无权限点恒显示。
@@ -190,9 +190,17 @@ test("G14-04 权限清单与后端 permitted() 双向同源（真实解析 Go �
   }
   assert.ok(!frontend.has("/metrics|GET"), "Prometheus 端点不经过 permitted()，不得列入清单");
 
-  // 角色集合与 authz.IsKnownRole 的常量保持一致。
-  const goRoles = [...authzGo.matchAll(/Role(?:Admin|Member|Viewer)\s*=\s*"([a-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...ROLES].sort(), goRoles, "前端角色与后端内置角色不一致");
+  // 角色集合与 authz.BuiltinRoles 七角色保持一致（不含历史 member/viewer）。
+  const builtinBlock = authzGo.match(/func BuiltinRoles\(\)[\s\S]*?return \[\]string\{([\s\S]*?)\}/);
+  assert.ok(builtinBlock, "缺少 BuiltinRoles");
+  const goRoles = [...builtinBlock[1].matchAll(/Role(?:Admin|Manager|Finance|Operations|Operator|Agent|Customer)/g)]
+    .map((m) => {
+      const constMatch = authzGo.match(new RegExp(`${m[0]}\\s*=\\s*"([a-z]+)"`));
+      return constMatch ? constMatch[1] : null;
+    })
+    .filter(Boolean)
+    .sort();
+  assert.deepEqual([...ROLES].sort(), goRoles, "前端角色与后端 BuiltinRoles 不一致");
 
   // 清单自身校验函数真实执行：合法表通过，缺字段 / 非法动作 / 重复组合被拒绝。
   assert.equal(validateCatalogShape(), true);

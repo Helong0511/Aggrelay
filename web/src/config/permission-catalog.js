@@ -32,6 +32,7 @@ export const PERMISSION_CATALOG = [
   { object: '/api/v1/roles', group: 'permissions', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   { object: '/api/v1/permission-catalog', group: 'permissions', actions: ['GET', 'PUT'] },
   { object: '/api/v1/audit-logs', group: 'permissions', actions: ['GET'] },
+  { object: '/api/v1/platform/modules', group: 'platform', actions: ['GET'] },
   // 阶段 9：用户主体类型 / 谷歌验证码 / 其它平台授权登录信息。
   {
     object: '/api/v1/user-extensions', group: 'userExtensions',
@@ -44,14 +45,18 @@ export const PERMISSION_CATALOG = [
   {
     object: '/api/v1/user-external-identities', group: 'externalIdentity',
     actions: ['GET', 'POST', 'PUT', 'DELETE'], settings: true
+  },
+  {
+    object: '/api/v1/user-security', group: 'userSecurity',
+    actions: ['GET', 'PUT', 'DELETE'], settings: true
   }
 ]
 
 /**
- * 内置角色基线：与 internal/authz/authz.go 的 RoleAdmin/RoleMember/RoleViewer 保持一致。
- * 运行时的可选角色以 GET /api/v1/roles 为准，本常量只用于降级与门禁比对。
+ * 内置角色基线：与 internal/authz/authz.go BuiltinRoles 七角色一致。
+ * admin=超级管理员；运行时的可选角色以 GET /api/v1/roles 为准。
  */
-export const ROLES = ['admin', 'member', 'viewer']
+export const ROLES = ['admin', 'manager', 'finance', 'operations', 'operator', 'agent', 'customer']
 
 /** 角色定义接口：自定义角色创建后立即可用，无需改前端代码。 */
 export const ROLE_SOURCE = '/api/v1/roles'

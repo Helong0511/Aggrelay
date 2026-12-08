@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -71,7 +72,18 @@ func NewObjectStorage(cfg ObjectStorageConfig) (*ObjectStorage, error) {
 		// virtual-host 样式在自定义域名下需要 DNS 支持，默认要求显式启用 path-style。
 		return nil, errors.New("自定义 Endpoint 必须启用 PathStyle=true，除非已配置 bucket 子域名")
 	}
-	return &ObjectStorage{cfg: cfg, client: &http.Client{Timeout: 0}, base: u}, nil
+	// Timeout=0 允许大文件流式传输；Dial/握手/响应头超时防止存储端挂死占满连接。
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = 10 * time.Second
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.ExpectContinueTimeout = 1 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
+	return &ObjectStorage{
+		cfg:    cfg,
+		client: &http.Client{Timeout: 0, Transport: transport},
+		base:   u,
+	}, nil
 }
 
 func (s *ObjectStorage) objectURL(key string, query url.Values) string {

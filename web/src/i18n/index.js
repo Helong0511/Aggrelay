@@ -109,6 +109,9 @@ const messages = {
     groupWorkspace: '工作台',
     groupBusiness: '业务中心',
     groupAccess: '访问与权限',
+    groupPlatform: '平台中心',
+    platform: '平台',
+    platformModules: '模块目录',
     commandPalette: '命令面板',
     forbidden: '无权访问',
     registrationReview: '注册审核',
@@ -116,6 +119,7 @@ const messages = {
     // 阶段 9 用户扩展：主体类型、谷歌验证码与其它平台授权登录。
     userExtensions: '用户扩展',
     userMfa: '谷歌验证码',
+    userSecurity: '安全凭据',
     externalIdentity: '其它平台授权'
   },
   'en': {
@@ -183,12 +187,16 @@ const messages = {
     groupWorkspace: 'Workspace',
     groupBusiness: 'Business',
     groupAccess: 'Access control',
+    groupPlatform: 'Platform',
+    platform: 'Platform',
+    platformModules: 'Modules',
     commandPalette: 'Command palette',
     forbidden: 'Forbidden',
     registrationReview: 'Registration review',
     events: 'Events',
     userExtensions: 'User extensions',
     userMfa: 'Authenticator (TOTP)',
+    userSecurity: 'Security credentials',
     externalIdentity: 'External sign-in'
   }
 }

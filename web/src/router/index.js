@@ -13,7 +13,8 @@ const VIEW_LOADERS = {
   Users: () => import('../views/Users.vue'),
   Roles: () => import('../views/Roles.vue'),
   Permissions: () => import('../views/Permissions.vue'),
-  Audit: () => import('../views/Audit.vue')
+  Audit: () => import('../views/Audit.vue'),
+  PlatformModules: () => import('../views/platform/Modules.vue')
 }
 
 const protectedChildren = NAV_ITEMS.map((item) => ({

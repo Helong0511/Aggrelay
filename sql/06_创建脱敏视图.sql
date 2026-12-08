@@ -158,4 +158,13 @@ SELECT
 FROM user_external_identities e
 JOIN external_identity_providers p ON p.name = e.provider
 WHERE e.deleted_at IS NULL;
+
+-- 视图中文注释
+COMMENT ON VIEW v_user_settings IS '用户设置只读视图：含角色聚合，不含 password_hash';
+COMMENT ON VIEW v_roles_catalog IS '角色目录视图：含绑定人数等统计';
+COMMENT ON VIEW v_permission_catalog IS '功能点目录视图：含是否已被策略引用';
+COMMENT ON VIEW v_user_extensions IS '用户扩展只读视图：主体类型与扩展属性';
+COMMENT ON VIEW v_user_mfa_status IS '谷歌验证状态只读视图：仅布尔/计数，不含密钥与恢复码';
+COMMENT ON VIEW v_user_external_identities IS '第三方账号绑定只读视图：仅 has_credential_ref，不含令牌';
+
 COMMIT;

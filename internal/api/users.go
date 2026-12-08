@@ -15,6 +15,7 @@ import (
 	"aggrelay/internal/audit"
 	"aggrelay/internal/auth"
 	"aggrelay/internal/httpx"
+	"aggrelay/internal/rbac"
 	"aggrelay/internal/user"
 )
 
@@ -30,10 +31,17 @@ type CreateUserStore interface {
 	Create(ctx context.Context, u *user.User) error
 }
 
+type createUserWithRolesStore interface {
+	CreateUserWithRoles(ctx context.Context, u *user.User, in rbac.UserInput,
+		roles []string, ch rbac.Change) (*rbac.UserSettings, error)
+	RoleDefined(ctx context.Context, tenantID, name string) (bool, error)
+}
+
 // CreateUserHandler 由管理员在当前租户内创建用户。
 type CreateUserHandler struct {
-	store CreateUserStore
-	audit audit.Recorder
+	store  CreateUserStore
+	audit  audit.Recorder
+	reload PolicyReloader
 }
 
 // NewCreateUserHandler 构造用户创建处理器。recorder 为空时不写审计。
@@ -44,9 +52,17 @@ func NewCreateUserHandler(store CreateUserStore, recorder audit.Recorder) (*Crea
 	return &CreateUserHandler{store: store, audit: recorder}, nil
 }
 
+// WithPolicyReloader 配置角色写入后的授权策略重载器。
+func (h *CreateUserHandler) WithPolicyReloader(reloader PolicyReloader) {
+	h.reload = reloader
+}
+
 type createUserRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username    string   `json:"username"`
+	Password    string   `json:"password"`
+	DisplayName string   `json:"display_name"`
+	Email       string   `json:"email"`
+	Roles       []string `json:"roles"`
 }
 
 type createUserResponse struct {
@@ -97,19 +113,52 @@ func (h *CreateUserHandler) Create(w http.ResponseWriter, r *http.Request) {
 		PasswordHash: hash,
 		Status:       user.StatusActive,
 	}
-	if err := h.store.Create(r.Context(), u); err != nil {
-		if errors.Is(err, user.ErrConflict) {
+	integrated := false
+	var createErr error
+	if store, ok := h.store.(createUserWithRolesStore); ok {
+		roles, valid := normalizeCreateRoles(r.Context(), store, claims.TenantID, req.Roles)
+		if !valid {
+			writeError(w, http.StatusBadRequest, "invalid_request", "角色未登记、已停用或数量超限")
+			return
+		}
+		settings := rbac.UserInput{
+			DisplayName: strings.TrimSpace(req.DisplayName),
+			Email:       strings.TrimSpace(req.Email),
+			Locale:      "zh-CN",
+			Timezone:    "UTC",
+			Status:      user.StatusActive,
+		}
+		ch := rbac.Change{
+			ActorTenant: claims.TenantID, ActorID: claims.UserID, ActorUsername: claims.Username,
+			Action: audit.ActionUserCreate, Resource: audit.ResourceUser,
+			Reason: "created_user:" + u.ID, RequestID: httpx.RequestIDFromContext(r.Context()),
+		}
+		_, createErr = store.CreateUserWithRoles(r.Context(), u, settings, roles, ch)
+		integrated = createErr == nil
+	} else {
+		createErr = h.store.Create(r.Context(), u)
+	}
+	if createErr != nil {
+		if errors.Is(createErr, user.ErrConflict) || errors.Is(createErr, rbac.ErrConflict) {
 			logx.WithContext(r.Context()).Infof("创建用户冲突: tenant=%s username=%s", claims.TenantID, username)
 			h.record(r, claims.TenantID, claims.UserID, audit.ResultFailure, "username_exists")
 			writeError(w, http.StatusConflict, "username_exists", "用户名已存在")
 			return
 		}
-		logx.WithContext(r.Context()).Errorf("创建用户失败: %v", err)
+		logx.WithContext(r.Context()).Errorf("创建用户失败: %v", createErr)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
 		return
 	}
 
-	h.record(r, claims.TenantID, claims.UserID, audit.ResultSuccess, "created_user:"+u.ID)
+	if integrated {
+		if h.reload != nil && len(req.Roles) > 0 {
+			if err := h.reload.Reload(); err != nil {
+				logx.WithContext(r.Context()).Errorf("创建用户后重载授权策略失败: %v", err)
+			}
+		}
+	} else {
+		h.record(r, claims.TenantID, claims.UserID, audit.ResultSuccess, "created_user:"+u.ID)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, createUserResponse{
 		TenantID: u.TenantID,
@@ -117,6 +166,31 @@ func (h *CreateUserHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Username: u.Username,
 		Status:   u.Status,
 	})
+}
+
+func normalizeCreateRoles(ctx context.Context, store createUserWithRolesStore,
+	tenantID string, input []string) ([]string, bool) {
+	if len(input) > 32 {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(input))
+	roles := make([]string, 0, len(input))
+	for _, raw := range input {
+		role := strings.ToLower(strings.TrimSpace(raw))
+		if role == "" {
+			continue
+		}
+		if _, exists := seen[role]; exists {
+			continue
+		}
+		defined, err := store.RoleDefined(ctx, tenantID, role)
+		if err != nil || !defined {
+			return nil, false
+		}
+		seen[role] = struct{}{}
+		roles = append(roles, role)
+	}
+	return roles, true
 }
 
 // record 同步写审计；失败只记运行日志，不影响用户创建响应。

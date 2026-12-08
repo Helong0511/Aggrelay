@@ -130,6 +130,62 @@ func TestAddPartRejectsExpiredOrNonUploadingSession(t *testing.T) {
 	}
 }
 
+func TestAddPartRejectsUploadingSessionPastDeadline(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectExec(normalize(addPartQuery)).
+		WithArgs(testUploadID, 1, 4, testSHA256, testTenant).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(normalize(findPartQuery)).
+		WithArgs(testUploadID, 1, testTenant).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(normalize(findSessionStatusQuery)).
+		WithArgs(testUploadID, testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"status", "valid"}).AddRow(StatusUploading, false))
+
+	_, _, err := store.AddPart(context.Background(), testTenant, testUploadID, 1, 4, testSHA256)
+	if !errors.Is(err, ErrExpired) {
+		t.Fatalf("超过截止时间的 uploading 会话应返回 ErrExpired, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL 期望未满足: %v", err)
+	}
+}
+
+func TestMarkExpiredRequiresPastDeadline(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectExec(normalize(markExpiredQuery)).
+		WithArgs(testTenant, testUploadID).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	claimed, err := store.MarkExpired(context.Background(), testTenant, testUploadID)
+	if err != nil {
+		t.Fatalf("标记未到期会话不应报错: %v", err)
+	}
+	if claimed {
+		t.Fatal("未到 expires_at 的会话不得被标记过期")
+	}
+	if !strings.Contains(markExpiredQuery, "expires_at <= now()") {
+		t.Fatalf("MarkExpired SQL 必须在数据库内校验过期时间: %s", markExpiredQuery)
+	}
+}
+
+func TestListExpiredIncludesPreviouslyExpiredSessions(t *testing.T) {
+	store, mock := newMockStore(t)
+	before := time.Now().UTC()
+	mock.ExpectQuery(normalize(listExpiredQuery)).
+		WithArgs(before, 10).
+		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "id", "status"}).
+			AddRow(testTenant, testUploadID, StatusExpired))
+
+	items, err := store.ListExpired(context.Background(), before, 10)
+	if err != nil {
+		t.Fatalf("查询待清理会话失败: %v", err)
+	}
+	if len(items) != 1 || items[0].Status != StatusExpired {
+		t.Fatalf("应返回已标记 expired 的会话供删盘重试: %+v", items)
+	}
+}
+
 func TestBeginMergeRejectsNonUploadingState(t *testing.T) {
 	store, mock := newMockStore(t)
 	mock.ExpectBegin()

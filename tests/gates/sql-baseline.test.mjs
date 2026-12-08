@@ -31,10 +31,10 @@ const [
   install, verify, sqlReadme, workflow, makefile, gatesDoc, docIndex, readme,
   appGo, catalogJs, bootstrapGo, migrateGo
 ] = await Promise.all([
-  read("sql/01_create_database.sql"), read("sql/02_create_tables.sql"),
-  read("sql/03_create_constraints.sql"), read("sql/04_create_indexes.sql"),
-  read("sql/05_create_functions_triggers.sql"), read("sql/06_create_views.sql"),
-  read("sql/07_seed_data.sql"), read("sql/08_migration_ledger.sql"),
+  read("sql/01_创建数据库.sql"), read("sql/02_创建表结构.sql"),
+  read("sql/03_创建约束.sql"), read("sql/04_创建索引.sql"),
+  read("sql/05_创建函数与触发器.sql"), read("sql/06_创建脱敏视图.sql"),
+  read("sql/07_初始化数据.sql"), read("sql/08_迁移版本台账.sql"),
   read("sql/install.sql"), read("sql/verify.sql"), read("sql/README.md"),
   read(".github/workflows/quality.yml"), read("Makefile"),
   read("docs/standards/阶段门禁.md"), read("docs/README.md"), read("README.md"),
@@ -69,10 +69,11 @@ const sqlTriggerTables = uniq([...sql05.matchAll(
 
 test("G17-01 sql/ 文件齐备、严格 UTF-8、不含破坏性 DDL 与真实秘密", async () => {
   const requiredFiles = [
-    "README.md", "01_create_database.sql", "02_create_tables.sql",
-    "03_create_constraints.sql", "04_create_indexes.sql",
-    "05_create_functions_triggers.sql", "06_create_views.sql",
-    "07_seed_data.sql", "08_migration_ledger.sql", "install.sql", "verify.sql"
+    "README.md", "01_创建数据库.sql", "02_创建表结构.sql",
+    "03_创建约束.sql", "04_创建索引.sql",
+    "05_创建函数与触发器.sql", "06_创建脱敏视图.sql",
+    "07_初始化数据.sql", "08_迁移版本台账.sql", "09_创建超级管理员.sql",
+    "install.sql", "verify.sql"
   ];
   for (const f of requiredFiles) {
     assert.ok(await exists(`sql/${f}`), `缺少 sql/${f}`);
@@ -109,7 +110,7 @@ test("G17-02 迁移版本台账的版本集合与 SHA-256 与真实迁移逐条�
   const ledger = [...sql08.matchAll(/^\s*\('(\d{4}_[^']+)',\s*'([0-9a-f]{64})'\)/gm)]
     .map((m) => ({ version: m[1], checksum: m[2] }));
   assert.equal(ledger.length, migrationFiles.length,
-    "台账条数与迁移文件数不一致（新增迁移必须重新生成 08_migration_ledger.sql）");
+    "台账条数与迁移文件数不一致（新增迁移必须重新生成 08_迁移版本台账.sql）");
   const expected = migrationFiles.map((n, i) => ({
     version: n.replace(/\.sql$/, ""),
     checksum: createHash("sha256").update(migrationTexts[i]).digest("hex")
@@ -136,10 +137,11 @@ test("G17-03 表集合与迁移最终态一致，不引入第二套结构", () =
   const expected = uniq([...migTables, "schema_migrations"]);
   assert.ok(sameSet(sqlTables, expected),
     `表集合不一致：迁移最终态 ${expected.length} 张，基线 ${sqlTables.length} 张`);
-  assert.equal(sqlTables.length, 23, "标准平台应为 23 张表");
+  assert.equal(sqlTables.length, 28, "标准平台应为 28 张表");
   // 关键字段合并：0001 基础 + 0016 详细设置 + 0018 主体类型
   for (const col of ["subject_type", "parent_user_id", "external_ref", "profile",
-    "display_name", "must_change_password", "password_hash", "deleted_at"]) {
+    "display_name", "must_change_password", "password_hash", "deleted_at",
+    "security_epoch"]) {
     assert.match(sql02, new RegExp(`\\b${col}\\b`), `users 缺少字段 ${col}`);
   }
   assert.match(sql02, /COMMENT ON COLUMN users\.subject_type/, "主体类型约定未写入数据库字典");
@@ -149,10 +151,10 @@ test("G17-03 表集合与迁移最终态一致，不引入第二套结构", () =
     "不得新增迁移中不存在的 tenant_id → tenants 外键");
 });
 
-test("G17-04 48 个索引全部覆盖且无凭空新增", () => {
+test("G17-04 索引全部覆盖且无凭空新增", () => {
   assert.ok(sameSet(sqlIndexes, migIndexes),
     `索引集合不一致：迁移 ${migIndexes.length} 个，基线 ${sqlIndexes.length} 个`);
-  assert.equal(sqlIndexes.length, 48, "索引数量应为 48");
+  assert.equal(sqlIndexes.length, 50, "索引数量应为 50");
   for (const key of ["users_profile_gin_idx", "users_tenant_username_uniq",
     "casbin_rule_p_tenant_subject_idx", "casbin_rule_g_tenant_user_idx",
     "sys_event_outbox_claim_idx", "user_external_tenant_provider_uid_uniq"]) {
@@ -176,7 +178,7 @@ test("G17-05 24 个追加具名约束与外键全部覆盖", () => {
     "缺少任务复合唯一键");
 });
 
-test("G17-06 6 个脱敏视图与 11 个数据库事件全部覆盖", () => {
+test("G17-06 6 个脱敏视图与 12 个数据库事件全部覆盖", () => {
   assert.ok(sameSet(sqlViews, migViews), "视图集合与迁移不一致");
   assert.equal(sqlViews.length, 6, "脱敏只读视图应为 6 个");
   for (const v of ["v_user_settings", "v_roles_catalog", "v_permission_catalog",
@@ -185,7 +187,7 @@ test("G17-06 6 个脱敏视图与 11 个数据库事件全部覆盖", () => {
   }
   assert.ok(sameSet(sqlTriggerTables, migTriggerTables),
     "updated_at 触发器覆盖表清单与迁移不一致");
-  assert.equal(sqlTriggerTables.length, 11, "数据库事件（BEFORE UPDATE 触发器）应为 11 个");
+  assert.equal(sqlTriggerTables.length, 12, "数据库事件（BEFORE UPDATE 触发器）应为 12 个");
   assert.match(sql05, /CREATE OR REPLACE FUNCTION aggrelay_set_updated_at\(\)/,
     "缺少统一 updated_at 触发器函数");
   assert.match(sql05, /BEFORE UPDATE ON public/, "缺少 BEFORE UPDATE 事件定义");
@@ -201,7 +203,7 @@ test("G17-06 6 个脱敏视图与 11 个数据库事件全部覆盖", () => {
 test("G17-07 数据库、角色、字符集与时区创建语句完整", () => {
   for (const stmt of ["CREATE ROLE", "CREATE DATABASE", "ENCODING 'UTF8'", "TEMPLATE template0",
     "SET timezone TO 'UTC'", "REVOKE ALL ON DATABASE", "GRANT CONNECT, TEMPORARY"]) {
-    assert.ok(sql01.includes(stmt), `01_create_database.sql 缺少 ${stmt}`);
+    assert.ok(sql01.includes(stmt), `01_创建数据库.sql 缺少 ${stmt}`);
   }
   assert.match(sql01, /NOSUPERUSER NOCREATEDB NOCREATEROLE/, "应用角色必须最小权限");
   assert.ok(!/\bBEGIN\s*;/i.test(sql01), "CREATE DATABASE 不能在事务块内执行");
@@ -212,11 +214,11 @@ test("G17-07 数据库、角色、字符集与时区创建语句完整", () => {
 });
 
 test("G17-08 初始化数据、权限清单与策略四处同源，且不内置账号", () => {
-  // permission_catalog 条目：0016 的 30 条 + 0018 的 10 条
+  // permission_catalog 条目：0016 的 30 条 + 0018 的 10 条 + 0023 的 1 条
   const catalogRows = [...sql07.matchAll(
     /^\s*\('(\/api\/v1\/[^']+)',\s*'(GET|POST|PUT|DELETE|PATCH)',\s*'[a-zA-Z]+',/gm)]
     .map((m) => `${m[1]} ${m[2]}`);
-  assert.equal(catalogRows.length, 40, "功能点清单应为 40 条");
+  assert.equal(catalogRows.length, 44, "功能点清单应为 44 条");
   const migCatalogRows = [...migrationText.matchAll(
     /^\s*\('(\/api\/v1\/[^']+)',\s*'(GET|POST|PUT|DELETE|PATCH)',\s*'[a-zA-Z]+',/gm)]
     .map((m) => `${m[1]} ${m[2]}`);
@@ -235,24 +237,41 @@ test("G17-08 初始化数据、权限清单与策略四处同源，且不内置�
   const sqlPolicyBlocks = (sql07.match(/INSERT\s+INTO\s+casbin_rule/gi) || []).length;
   const migPolicyBlocks = (migrationText.match(/INSERT\s+INTO\s+casbin_rule/gi) || []).length;
   assert.equal(sqlPolicyBlocks, migPolicyBlocks, "Casbin 策略基线块数与迁移不一致");
-  assert.equal(sqlPolicyBlocks, 6, "策略基线应为 6 个 INSERT 块");
+  assert.equal(sqlPolicyBlocks, 10, "策略基线应为 10 个 INSERT 块");
   assert.match(sql07, /ON CONFLICT DO NOTHING/, "策略基线必须幂等且不覆盖管理员自定义授权");
 
   assert.match(sql07, /INSERT INTO tenants/, "标准安装必须初始化首个租户");
-  assert.match(sql07, /'finance',\s*'财务'/, "缺少平台侧财务角色");
-  assert.ok((sql07.match(/'finance'|'operations'|'operator'/g) || []).length >= 3,
-    "缺少三个平台侧业务角色");
+  assert.match(sql07, /'admin',\s*'超级管理员'/, "admin 必须为超级管理员");
+  assert.match(sql07, /'manager',\s*'管理员'/, "缺少管理员角色");
+  assert.match(sql07, /'finance',\s*'财务'/, "缺少财务角色");
+  assert.match(sql07, /'operations',\s*'营运'/, "缺少营运角色");
+  assert.match(sql07, /'operator',\s*'操作员'/, "缺少操作员角色");
+  assert.match(sql07, /'agent',\s*'代理'/, "缺少代理角色");
+  assert.match(sql07, /'customer',\s*'客户'/, "缺少客户角色");
+  assert.match(sql07, /\/api\/v1\/user-security/, "缺少超级管理员安全凭据功能点");
   assert.match(sql07, /external_identity_providers/, "缺少第三方平台目录初始化");
   assert.match(sql07, /example\.com/, "provider 端点必须使用 RFC 2606 保留示例域");
   assert.ok(!/\bINSERT\s+INTO\s+users\b/i.test(sql07), "基线不得内置任何用户账号");
   assert.ok(!/password_hash/i.test(sql07), "基线不得写入密码哈希");
   assert.match(sql07, /aggrelay-bootstrap/, "必须说明首个管理员由 bootstrap 命令创建");
+  assert.match(sql07, /超级管理员/, "初始化数据必须显式创建超级管理员角色");
+});
+
+test("G17-08b 09_创建超级管理员.sql 可创建超级管理员账号且禁止明文口令", async () => {
+  const sql09 = await read("sql/09_创建超级管理员.sql");
+  assert.match(sql09, /超级管理员/, "必须写入超级管理员显示名");
+  assert.match(sql09, /INSERT INTO users/, "必须提供创建超级管理员用户的 SQL");
+  assert.match(sql09, /'g',\s*:'admin_user_id'|ptype = 'g'/, "必须绑定 g 规则到 admin");
+  assert.match(sql09, /admin_password_hash/, "口令必须经变量注入哈希");
+  assert.match(sql09, /\$argon2id\$/, "必须校验 Argon2id 哈希前缀");
+  assert.ok(!/password_hash\s*=\s*'(?!\$argon2id\$)[^']+'/.test(sql09), "不得固化明文或假哈希");
+  assert.match(install, /09_创建超级管理员/, "install 完成提示必须指向 09");
 });
 
 test("G17-09 安装与验收脚本、说明文档完整且清单同步", () => {
-  for (const f of ["02_create_tables.sql", "03_create_constraints.sql", "04_create_indexes.sql",
-    "05_create_functions_triggers.sql", "06_create_views.sql",
-    "07_seed_data.sql", "08_migration_ledger.sql"]) {
+  for (const f of ["02_创建表结构.sql", "03_创建约束.sql", "04_创建索引.sql",
+    "05_创建函数与触发器.sql", "06_创建脱敏视图.sql",
+    "07_初始化数据.sql", "08_迁移版本台账.sql"]) {
     assert.match(install, new RegExp(`\\\\ir ${f.replace(/\./g, "\\.")}`),
       `install.sql 未包含 ${f}`);
   }

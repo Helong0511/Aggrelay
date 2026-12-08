@@ -37,6 +37,7 @@ type AdminStore interface {
 	UpdatePermissionPoint(ctx context.Context, id int64, in rbac.PermissionInput, ch rbac.Change) (*rbac.PermissionPoint, error)
 	GetUser(ctx context.Context, tenantID, userID string) (*rbac.UserSettings, error)
 	UpdateUser(ctx context.Context, tenantID, userID string, in rbac.UserInput, ch rbac.Change) (*rbac.UserSettings, error)
+	UpdateUserWithRoles(ctx context.Context, tenantID, userID string, in rbac.UserInput, roles []string, ch rbac.Change) (*rbac.UserSettings, error)
 	SetPassword(ctx context.Context, tenantID, userID, passwordHash string, ch rbac.Change) error
 	SetUserRoles(ctx context.Context, tenantID, userID string, roles []string, ch rbac.Change) error
 	SetRolePermissions(ctx context.Context, tenantID, role string, policies []rbac.PolicyInput, ch rbac.Change) error
@@ -289,20 +290,38 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in rbac.UserInput
-	if !decodeAdminBody(w, r, &in) {
+	var req struct {
+		rbac.UserInput
+		Roles *[]string `json:"roles"`
+	}
+	if !decodeAdminBody(w, r, &req) {
 		return
 	}
 	// 禁止把自己停用或锁定，避免管理员误操作导致租户失去唯一管理入口。
-	if userID == claims.UserID && in.Status != "active" {
+	if userID == claims.UserID && req.Status != "active" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "不能停用或锁定当前登录账号")
 		return
 	}
 	ch := h.change(r, claims, "admin.user.update", "user", "updated_user:"+userID, "user", userID)
-	u, err := h.store.UpdateUser(r.Context(), claims.TenantID, userID, in, ch)
+	var (
+		u   *rbac.UserSettings
+		err error
+	)
+	if req.Roles == nil {
+		u, err = h.store.UpdateUser(r.Context(), claims.TenantID, userID, req.UserInput, ch)
+	} else {
+		roles, ok := h.normalizeRoles(w, r, claims.TenantID, *req.Roles)
+		if !ok {
+			return
+		}
+		u, err = h.store.UpdateUserWithRoles(r.Context(), claims.TenantID, userID, req.UserInput, roles, ch)
+	}
 	if err != nil {
 		writeAdminError(w, err)
 		return
+	}
+	if req.Roles != nil {
+		h.reloadPolicies(r)
 	}
 	noStore(w)
 	writeJSON(w, http.StatusOK, u)
@@ -362,27 +381,9 @@ func (h *AdminHandler) SetUserRoles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "单次最多设置 32 个角色")
 		return
 	}
-	seen := map[string]struct{}{}
-	roles := make([]string, 0, len(req.Roles))
-	for _, raw := range req.Roles {
-		role := strings.ToLower(strings.TrimSpace(raw))
-		if role == "" {
-			continue
-		}
-		if _, dup := seen[role]; dup {
-			continue
-		}
-		defined, err := h.store.RoleDefined(r.Context(), claims.TenantID, role)
-		if err != nil {
-			writeAdminError(w, err)
-			return
-		}
-		if !defined {
-			writeError(w, http.StatusBadRequest, "invalid_request", "角色未在角色定义中登记或已停用")
-			return
-		}
-		seen[role] = struct{}{}
-		roles = append(roles, role)
+	roles, ok := h.normalizeRoles(w, r, claims.TenantID, req.Roles)
+	if !ok {
+		return
 	}
 	ch := h.change(r, claims, "admin.user.roles", "user", "set_roles:"+userID, "user", userID)
 	if err := h.store.SetUserRoles(r.Context(), claims.TenantID, userID, roles, ch); err != nil {
@@ -392,6 +393,37 @@ func (h *AdminHandler) SetUserRoles(w http.ResponseWriter, r *http.Request) {
 	h.reloadPolicies(r)
 	noStore(w)
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": userID, "roles": roles})
+}
+
+func (h *AdminHandler) normalizeRoles(w http.ResponseWriter, r *http.Request,
+	tenantID string, input []string) ([]string, bool) {
+	if len(input) > 32 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "单次最多设置 32 个角色")
+		return nil, false
+	}
+	seen := map[string]struct{}{}
+	roles := make([]string, 0, len(input))
+	for _, raw := range input {
+		role := strings.ToLower(strings.TrimSpace(raw))
+		if role == "" {
+			continue
+		}
+		if _, dup := seen[role]; dup {
+			continue
+		}
+		defined, err := h.store.RoleDefined(r.Context(), tenantID, role)
+		if err != nil {
+			writeAdminError(w, err)
+			return nil, false
+		}
+		if !defined {
+			writeError(w, http.StatusBadRequest, "invalid_request", "角色未在角色定义中登记或已停用")
+			return nil, false
+		}
+		seen[role] = struct{}{}
+		roles = append(roles, role)
+	}
+	return roles, true
 }
 
 // SetRolePermissions PUT /api/v1/roles/:name/permissions —— 事务化批量替换角色权限。
