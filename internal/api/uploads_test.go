@@ -177,25 +177,25 @@ func (s *stubUploadStore) ListExpired(_ context.Context, before time.Time, limit
 		if len(expired) >= limit {
 			break
 		}
-		if (session.Status == upload.StatusUploading || session.Status == upload.StatusMerging) &&
-			!session.ExpiresAt.After(before) {
+		if session.Status == upload.StatusUploading && !session.ExpiresAt.After(before) {
 			expired = append(expired, &upload.ExpiredSession{TenantID: session.TenantID, ID: id})
 		}
 	}
 	return expired, nil
 }
 
-func (s *stubUploadStore) MarkExpired(_ context.Context, tenantID, uploadID string) error {
+func (s *stubUploadStore) MarkExpired(_ context.Context, tenantID, uploadID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session, ok := s.sessions[uploadID]
 	if !ok || session.TenantID != tenantID {
-		return upload.ErrNotFound
+		return false, upload.ErrNotFound
 	}
-	if session.Status == upload.StatusUploading || session.Status == upload.StatusMerging {
-		session.Status = upload.StatusExpired
+	if session.Status != upload.StatusUploading {
+		return false, nil
 	}
-	return nil
+	session.Status = upload.StatusExpired
+	return true, nil
 }
 
 func (s *stubUploadStore) put(session *upload.Session) {

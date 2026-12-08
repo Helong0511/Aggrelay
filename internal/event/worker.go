@@ -22,8 +22,8 @@ type Consumer interface {
 // WorkerStore 是 Worker 所需的事件存储能力，*PostgresStore 已实现。
 type WorkerStore interface {
 	ClaimBatch(ctx context.Context, limit int, lease time.Duration) ([]*Event, error)
-	MarkDelivered(ctx context.Context, id string) error
-	MarkFailed(ctx context.Context, id, message string, retryAt time.Time, dead bool) error
+	MarkDelivered(ctx context.Context, id string, leaseUntil time.Time) error
+	MarkFailed(ctx context.Context, id, message string, retryAt, leaseUntil time.Time, dead bool) error
 }
 
 const (
@@ -186,14 +186,19 @@ func (w *Worker) deliver(ctx context.Context, e *Event) {
 		w.handleFailure(ctx, e, firstErr)
 		return
 	}
+	leaseUntil, ok := leaseFence(e)
+	if !ok {
+		logx.Errorf("事件 %s 缺少租约 fencing，拒绝改写状态", e.ID)
+		return
+	}
 	if !matched {
 		// 没有消费者匹配：直接标记已投递，避免事件永久停留在 pending。
-		if err := w.store.MarkDelivered(ctx, e.ID); err != nil && !errors.Is(err, context.Canceled) {
+		if err := w.store.MarkDelivered(ctx, e.ID, leaseUntil); err != nil && !errors.Is(err, context.Canceled) {
 			logx.Errorf("标记无主事件 %s 已投递失败: %v", e.ID, err)
 		}
 		return
 	}
-	if err := w.store.MarkDelivered(ctx, e.ID); err != nil {
+	if err := w.store.MarkDelivered(ctx, e.ID, leaseUntil); err != nil {
 		if !errors.Is(err, context.Canceled) {
 			logx.Errorf("标记事件 %s 已投递失败: %v", e.ID, err)
 		}
@@ -203,9 +208,14 @@ func (w *Worker) deliver(ctx context.Context, e *Event) {
 }
 
 func (w *Worker) handleFailure(ctx context.Context, e *Event, cause error) {
+	leaseUntil, ok := leaseFence(e)
+	if !ok {
+		logx.Errorf("事件 %s 缺少租约 fencing，拒绝标记失败", e.ID)
+		return
+	}
 	dead := e.Attempts >= w.maxAttempts
 	retryAt := time.Now().UTC().Add(w.backoff(e.Attempts))
-	if err := w.store.MarkFailed(ctx, e.ID, cause.Error(), retryAt, dead); err != nil {
+	if err := w.store.MarkFailed(ctx, e.ID, cause.Error(), retryAt, leaseUntil, dead); err != nil {
 		if !errors.Is(err, context.Canceled) {
 			logx.Errorf("标记事件 %s 失败状态失败: %v", e.ID, err)
 		}
@@ -217,6 +227,14 @@ func (w *Worker) handleFailure(ctx context.Context, e *Event, cause error) {
 	} else {
 		metrics.EventFailed()
 	}
+}
+
+// leaseFence 取出 ClaimBatch 写入的 locked_until，作为后续 Mark* 的 fencing token。
+func leaseFence(e *Event) (time.Time, bool) {
+	if e == nil || e.LockedUntil == nil || e.LockedUntil.IsZero() {
+		return time.Time{}, false
+	}
+	return e.LockedUntil.UTC(), true
 }
 
 // backoff 按 attempts 计算指数退避，上限截断并防止移位溢出。

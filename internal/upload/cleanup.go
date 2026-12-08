@@ -59,6 +59,7 @@ func RunCleanup(ctx context.Context, store Store, remover ChunkRemover, recorder
 }
 
 // CleanupOnce 执行一轮过期清理，返回成功标记为 expired 的会话数。
+// 必须先 MarkExpired 抢占 uploading 会话，再删分片，避免与 BeginMerge/合并读盘竞态。
 func CleanupOnce(ctx context.Context, store Store, remover ChunkRemover, recorder audit.Recorder, batch int) int {
 	if store == nil || remover == nil {
 		return 0
@@ -77,12 +78,17 @@ func CleanupOnce(ctx context.Context, store Store, remover ChunkRemover, recorde
 		if ctx.Err() != nil {
 			return removed
 		}
-		if err := remover.RemoveChunks(ctx, session.TenantID, session.ID); err != nil {
-			logx.Errorf("删除过期会话分片目录失败 upload=%s: %v", session.ID, err)
+		claimed, err := store.MarkExpired(ctx, session.TenantID, session.ID)
+		if err != nil {
+			logx.Errorf("标记上传会话过期失败 upload=%s: %v", session.ID, err)
 			continue
 		}
-		if err := store.MarkExpired(ctx, session.TenantID, session.ID); err != nil {
-			logx.Errorf("标记上传会话过期失败 upload=%s: %v", session.ID, err)
+		if !claimed {
+			continue
+		}
+		if err := remover.RemoveChunks(ctx, session.TenantID, session.ID); err != nil {
+			logx.Errorf("删除过期会话分片目录失败 upload=%s: %v", session.ID, err)
+			// 会话已 expired，下一轮不再重试删盘；残留由磁盘对账/运维处理。
 			continue
 		}
 		recordExpired(ctx, recorder, session)

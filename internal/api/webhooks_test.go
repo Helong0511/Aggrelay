@@ -71,7 +71,7 @@ func newWebhookRequest(t *testing.T, v *webhook.Verifier, tenantID, provider str
 	r.Header.Set(webhook.HeaderEventVersion, "1")
 	r.Header.Set(webhook.HeaderTimestamp, timestamp)
 	r.Header.Set(webhook.HeaderNonce, nonce)
-	r.Header.Set(webhook.HeaderSignature, v.Sign(timestamp, http.MethodPost, path, eventID, nonce, body))
+	r.Header.Set(webhook.HeaderSignature, v.Sign(timestamp, http.MethodPost, path, eventID, "payment.succeeded", "1", nonce, body))
 	return pathvar.WithVars(r, map[string]string{"tenant_id": tenantID, "provider": provider})
 }
 

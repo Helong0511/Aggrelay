@@ -376,8 +376,9 @@ func (h *UploadHandler) PutPart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.releaseClaim(r.Context(), rec.ID)
 		h.cleanupObject(r.Context(), stagingKey)
-		if errors.Is(err, upload.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "upload_not_found", "上传会话不存在")
+		if errors.Is(err, upload.ErrNotFound) || errors.Is(err, upload.ErrExpired) ||
+			errors.Is(err, upload.ErrStateConflict) {
+			h.writeSessionError(w, r, err)
 			return
 		}
 		logx.WithContext(r.Context()).Errorf("登记分片失败: %v", err)

@@ -207,6 +207,10 @@ CREATE INDEX IF NOT EXISTS user_mfa_tenant_enabled_idx
     ON user_mfa (tenant_id, enabled)
     WHERE enabled;
 
+-- 来源：0020_mfa_challenge_jtis.sql
+CREATE INDEX IF NOT EXISTS user_mfa_challenge_jtis_tenant_used_idx
+    ON user_mfa_challenge_jtis (tenant_id, used_at);
+
 -- 来源：0018_user_extensions.sql
 CREATE UNIQUE INDEX IF NOT EXISTS user_external_tenant_provider_uid_uniq
     ON user_external_identities (tenant_id, provider, provider_user_id)

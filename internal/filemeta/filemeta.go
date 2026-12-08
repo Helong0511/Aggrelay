@@ -28,6 +28,8 @@ var (
 	ErrInvalidArgument = errors.New("文件元数据参数无效")
 	// ErrConflict 表示对象键或文件标识已存在。
 	ErrConflict = errors.New("文件元数据已存在")
+	// ErrObjectMissing 表示元数据仍在但磁盘对象已不存在，无法恢复。
+	ErrObjectMissing = errors.New("文件对象缺失")
 )
 
 // FileMeta 是一条文件元数据，对应 files 表全部列。
@@ -312,8 +314,10 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 }
 
 // Restore 将租户内的 deleted 文件恢复为 active。
+// objectCheck 若提供，则在文件级 advisory lock 内先校验对象仍在，再改状态，
+// 与物理清理互斥，避免「active 但对象已删」。
 // 影响行数为 0 表示记录不存在、属于其他租户或已不是 deleted 状态，统一返回 ErrNotFound。
-func (s *PostgresStore) Restore(ctx context.Context, tenantID, id string) error {
+func (s *PostgresStore) Restore(ctx context.Context, tenantID, id string, objectCheck ...func(objectKey string) error) error {
 	tenantID = strings.TrimSpace(tenantID)
 	id = strings.TrimSpace(id)
 	if _, err := uuid.Parse(tenantID); err != nil {
@@ -322,18 +326,124 @@ func (s *PostgresStore) Restore(ctx context.Context, tenantID, id string) error 
 	if _, err := uuid.Parse(id); err != nil {
 		return fmt.Errorf("%w: 文件标识必须为 UUID", ErrInvalidArgument)
 	}
-	result, err := s.db.ExecContext(ctx, restoreQuery, tenantID, id)
+	var check func(string) error
+	if len(objectCheck) > 0 {
+		check = objectCheck[0]
+	}
+	if check == nil {
+		return execAffected(ctx, s.db, restoreQuery, "恢复文件元数据", tenantID, id)
+	}
+	return s.withFileLock(ctx, id, func(ctx context.Context, q execQuerier) error {
+		key, status, err := loadDeletedObjectKey(ctx, q, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if status != StatusDeleted {
+			return ErrNotFound
+		}
+		if err := check(key); err != nil {
+			return err
+		}
+		return execAffected(ctx, q, restoreQuery, "恢复文件元数据", tenantID, id)
+	})
+}
+
+// PurgeOne 在文件级 advisory lock 内确认仍为 deleted，再删对象并物理删除元数据。
+// 与 Restore 共用同一把锁，消除恢复与清理竞态。
+func (s *PostgresStore) PurgeOne(ctx context.Context, tenantID, id string,
+	deleteObject func(ctx context.Context, objectKey string) error) error {
+	tenantID = strings.TrimSpace(tenantID)
+	id = strings.TrimSpace(id)
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return fmt.Errorf("%w: 租户标识必须为 UUID", ErrInvalidArgument)
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		return fmt.Errorf("%w: 文件标识必须为 UUID", ErrInvalidArgument)
+	}
+	if deleteObject == nil {
+		return fmt.Errorf("%w: 对象删除回调不能为空", ErrInvalidArgument)
+	}
+	return s.withFileLock(ctx, id, func(ctx context.Context, q execQuerier) error {
+		key, status, err := loadDeletedObjectKey(ctx, q, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if status != StatusDeleted {
+			return ErrNotFound
+		}
+		if err := deleteObject(ctx, key); err != nil {
+			return err
+		}
+		return execAffected(ctx, q, deletePurgedQuery, "物理删除文件元数据", tenantID, id)
+	})
+}
+
+func execAffected(ctx context.Context, q execQuerier, query, action, tenantID, id string) error {
+	result, err := q.ExecContext(ctx, query, tenantID, id)
 	if err != nil {
-		return fmt.Errorf("恢复文件元数据失败: %w", err)
+		return fmt.Errorf("%s失败: %w", action, err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("读取恢复影响行数失败: %w", err)
+		return fmt.Errorf("读取%s影响行数失败: %w", action, err)
 	}
 	if affected == 0 {
 		return ErrNotFound
 	}
 	return nil
+}
+
+type execQuerier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// 确保 *sql.DB 满足 execQuerier（无锁恢复路径）。
+var _ execQuerier = (*sql.DB)(nil)
+
+func advisoryFileKey(id string) int64 {
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return 0
+	}
+	var n uint64
+	for i := 0; i < 8; i++ {
+		n = n<<8 | uint64(u[i])
+	}
+	return int64(n)
+}
+
+func (s *PostgresStore) withFileLock(ctx context.Context, fileID string, fn func(context.Context, execQuerier) error) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("获取文件锁连接失败: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	key := advisoryFileKey(fileID)
+	if key == 0 {
+		return fmt.Errorf("%w: 文件标识必须为 UUID", ErrInvalidArgument)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
+		return fmt.Errorf("获取文件级锁失败: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", key)
+	}()
+	return fn(ctx, conn)
+}
+
+func loadDeletedObjectKey(ctx context.Context, q execQuerier, tenantID, id string) (objectKey, status string, err error) {
+	err = q.QueryRowContext(ctx,
+		`SELECT object_key, status FROM files
+         WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+		tenantID, id).Scan(&objectKey, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("读取待处理文件失败: %w", err)
+	}
+	return objectKey, status, nil
 }
 
 // ListPurgeCandidates 返回 deleted_at 早于 cutoff 的逻辑删除文件，按删除时间升序排列。

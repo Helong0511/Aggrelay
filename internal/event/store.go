@@ -62,13 +62,14 @@ FROM claimed c
 WHERE o.id = c.id
 RETURNING o.` + "id::text, o.tenant_id::text, o.event_type, o.event_version, o.source_system, o.source_event_id, o.aggregate_type, o.aggregate_id, o.trace_id, o.correlation_id, o.payload, o.event_status, o.attempts, o.available_at, o.locked_until, o.last_error, o.occurred_at, o.created_at, o.delivered_at"
 
+// Mark* 必须带 locked_until 租约 fencing：租约被其它 Worker 续领后旧 Worker 不得改写状态。
 const markDeliveredQuery = `UPDATE sys_event_outbox
 SET event_status = 'delivered', delivered_at = now(), locked_until = NULL, last_error = ''
-WHERE id = $1::uuid AND event_status = 'delivering'`
+WHERE id = $1::uuid AND event_status = 'delivering' AND locked_until = $2::timestamptz`
 
 const markFailedQuery = `UPDATE sys_event_outbox
 SET event_status = $2, available_at = $3, locked_until = NULL, last_error = $4
-WHERE id = $1::uuid AND event_status = 'delivering'`
+WHERE id = $1::uuid AND event_status = 'delivering' AND locked_until = $5::timestamptz`
 
 const retryDeadQuery = `UPDATE sys_event_outbox
 SET event_status = 'pending', attempts = 0, available_at = now(), locked_until = NULL, last_error = ''
@@ -258,18 +259,26 @@ func (s *PostgresStore) ClaimBatch(ctx context.Context, limit int, lease time.Du
 	return events, nil
 }
 
-// MarkDelivered 在投递成功后把事件置为 delivered。状态已被其他 Worker 改写返回 ErrConflict。
-func (s *PostgresStore) MarkDelivered(ctx context.Context, id string) error {
-	return s.mark(ctx, markDeliveredQuery, id)
+// MarkDelivered 在投递成功后把事件置为 delivered。
+// leaseUntil 必须与 ClaimBatch 返回的 LockedUntil 一致，否则返回 ErrConflict。
+func (s *PostgresStore) MarkDelivered(ctx context.Context, id string, leaseUntil time.Time) error {
+	if leaseUntil.IsZero() {
+		return fmt.Errorf("%w: 租约截止时间不能为空", ErrInvalidArgument)
+	}
+	return s.mark(ctx, markDeliveredQuery, id, leaseUntil.UTC())
 }
 
 // MarkFailed 记录一次投递失败；dead 为 true 时进入死信，否则按 retryAt 退避重试。
-func (s *PostgresStore) MarkFailed(ctx context.Context, id, message string, retryAt time.Time, dead bool) error {
+// leaseUntil 必须与 ClaimBatch 返回的 LockedUntil 一致，否则返回 ErrConflict。
+func (s *PostgresStore) MarkFailed(ctx context.Context, id, message string, retryAt, leaseUntil time.Time, dead bool) error {
+	if leaseUntil.IsZero() {
+		return fmt.Errorf("%w: 租约截止时间不能为空", ErrInvalidArgument)
+	}
 	status := StatusFailed
 	if dead {
 		status = StatusDead
 	}
-	return s.mark(ctx, markFailedQuery, id, status, retryAt.UTC(), truncateError(message))
+	return s.mark(ctx, markFailedQuery, id, status, retryAt.UTC(), truncateError(message), leaseUntil.UTC())
 }
 
 func (s *PostgresStore) mark(ctx context.Context, query, id string, args ...any) error {

@@ -7,7 +7,7 @@
 --   · 0008 新增 files.deleted_at，0016 新增 users 11 列 / audit_logs 5 列 / casbin_rule 1 列，
 --     0018 新增 users 4 列，全部合并到对应 CREATE TABLE 中。
 -- 【约束分工】表内主键 / 唯一 / CHECK 在本文件；迁移中通过 ALTER TABLE ADD CONSTRAINT 追加的
---   23 个具名约束与跨表外键统一放在 03_create_constraints.sql，避免重复与顺序依赖。
+--   24 个具名约束与跨表外键统一放在 03_create_constraints.sql，避免重复与顺序依赖。
 -- 【不新增结构】不添加迁移中不存在的列、外键、RLS、分区或 schema；tenant_id 不建到 tenants 的
 --   外键（与迁移保持一致，租户隔离由应用层查询条件强制），避免形成第二套 schema 事实源。
 -- 【命名】内联无名约束在此显式命名（沿用 PostgreSQL 默认命名规则），便于审计与 G17 门禁比对。
@@ -448,6 +448,20 @@ CREATE TABLE IF NOT EXISTS user_mfa (
 );
 
 -- ----------------------------------------------------------------------------
+-- 15b. MFA 已用挑战票据（0020）
+--    登录二步成功后写入；同一 jti 不可再次换取 JWT。last_challenge_jti 仅作诊断冗余。
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_mfa_challenge_jtis (
+    user_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
+    jti TEXT NOT NULL,
+    used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, jti),
+    CONSTRAINT user_mfa_challenge_jtis_jti_check
+        CHECK (octet_length(jti) >= 8 AND octet_length(jti) <= 128)
+);
+
+-- ----------------------------------------------------------------------------
 -- 16. 其它平台授权登录目录（0018，只存元数据，不含任何秘密）
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS external_identity_providers (
@@ -524,7 +538,8 @@ COMMENT ON TABLE permission_catalog IS '功能点清单（可配置元数据）�
 COMMENT ON TABLE audit_logs IS '设置变更审计，before_data/after_data 为脱敏快照';
 COMMENT ON TABLE user_mfa IS '用户 TOTP 状态：密钥 AES-256-GCM 密文、恢复码 SHA-256 摘要';
 COMMENT ON COLUMN user_mfa.totp_secret_enc IS 'AES-256-GCM 密文（nonce||ciphertext），绝不输出明文';
-COMMENT ON COLUMN user_mfa.last_challenge_jti IS '一次性登录挑战票据标识，防止同一票据重复换取 JWT';
+COMMENT ON COLUMN user_mfa.last_challenge_jti IS '最近一次已消费挑战票据（诊断冗余）；权威去重在 user_mfa_challenge_jtis';
+COMMENT ON TABLE user_mfa_challenge_jtis IS 'MFA 登录挑战 jti 已用表：全量记录已消费票据，防止旧票重放';
 COMMENT ON TABLE external_identity_providers IS '第三方平台目录，端点为示例域，client_secret 由环境变量注入';
 COMMENT ON TABLE user_external_identities IS '用户与第三方账号绑定关系及公开资料快照';
 COMMENT ON COLUMN user_external_identities.credential_ref IS '令牌在密钥管理系统中的引用，不存令牌明文';

@@ -196,7 +196,7 @@ func (s *stubMetaStore) MarkDeleted(_ context.Context, tenantID, id string) erro
 	return nil
 }
 
-func (s *stubMetaStore) Restore(_ context.Context, tenantID, id string) error {
+func (s *stubMetaStore) Restore(_ context.Context, tenantID, id string, objectCheck ...func(objectKey string) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.restoreErr != nil {
@@ -205,6 +205,11 @@ func (s *stubMetaStore) Restore(_ context.Context, tenantID, id string) error {
 	m, ok := s.byID[id]
 	if !ok || m.TenantID != tenantID || m.Status != filemeta.StatusDeleted {
 		return filemeta.ErrNotFound
+	}
+	if len(objectCheck) > 0 && objectCheck[0] != nil {
+		if err := objectCheck[0](m.ObjectKey); err != nil {
+			return err
+		}
 	}
 	m.Status = filemeta.StatusActive
 	return nil

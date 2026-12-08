@@ -24,7 +24,7 @@ DECLARE
     'roles', 'schema_migrations', 'security_events', 'sys_event_inbox',
     'sys_event_outbox', 'sys_webhook_inbox', 'task_receipts', 'tasks',
     'tenants', 'upload_parts', 'upload_sessions', 'user_external_identities',
-    'user_mfa', 'users'
+    'user_mfa', 'user_mfa_challenge_jtis', 'users'
     ];
     v_indexes TEXT[] := ARRAY[
     'audit_logs_tenant_action_time_idx', 'audit_logs_tenant_actor_time_idx', 'audit_logs_tenant_target_time_idx', 'audit_logs_tenant_time_idx',
@@ -36,7 +36,7 @@ DECLARE
     'sys_event_outbox_status_created_idx', 'sys_event_outbox_tenant_created_idx', 'sys_event_outbox_tenant_status_created_idx', 'sys_webhook_inbox_tenant_received_idx',
     'task_receipts_tenant_task_created_idx', 'tasks_tenant_created_idx', 'tasks_tenant_status_created_idx', 'tenants_slug_uniq',
     'upload_sessions_expires_idx', 'upload_sessions_owner_idx', 'user_external_tenant_provider_time_idx', 'user_external_tenant_provider_uid_uniq',
-    'user_external_tenant_user_idx', 'user_mfa_tenant_enabled_idx', 'user_mfa_tenant_user_uniq', 'users_profile_gin_idx',
+    'user_external_tenant_user_idx', 'user_mfa_challenge_jtis_tenant_used_idx', 'user_mfa_tenant_enabled_idx', 'user_mfa_tenant_user_uniq', 'users_profile_gin_idx',
     'users_tenant_email_idx', 'users_tenant_external_ref_idx', 'users_tenant_parent_idx', 'users_tenant_status_created_idx',
     'users_tenant_status_idx', 'users_tenant_subject_created_idx', 'users_tenant_username_uniq'
     ];
@@ -52,7 +52,7 @@ DECLARE
     v_constraints TEXT[] := ARRAY[
     'audit_logs_actor_check', 'audit_logs_after_check', 'audit_logs_before_check', 'audit_logs_target_check',
     'casbin_rule_domain_check', 'casbin_rule_ptype_check', 'casbin_rule_subject_check', 'files_status_check',
-    'user_external_provider_fk', 'user_external_user_fk', 'user_mfa_user_fk', 'users_display_name_check',
+    'user_external_provider_fk', 'user_external_user_fk', 'user_mfa_challenge_jtis_user_fk', 'user_mfa_user_fk', 'users_display_name_check',
     'users_email_check', 'users_external_ref_check', 'users_failed_login_check', 'users_locale_check',
     'users_notes_check', 'users_parent_user_fk', 'users_phone_check', 'users_profile_check',
     'users_subject_type_check', 'users_timezone_check', 'users_username_check'

@@ -276,14 +276,18 @@ type RateLimitConf struct {
 
 // WebhookConf 描述外部回调签名校验参数。
 // 密钥只从环境变量读取；未设置时回调接口返回 503，不影响其他接口启动。
+// PreviousSecretEnv 可选，用于轮换窗口内同时接受新旧密钥签名。
 type WebhookConf struct {
 	// SecretEnv 是回调签名密钥的环境变量名。
 	SecretEnv string `json:",default=AGGRELAY_WEBHOOK_SECRET"`
+	// PreviousSecretEnv 是轮换期旧密钥环境变量名；空则不启用双密钥校验。
+	PreviousSecretEnv string `json:",optional"`
 	// TimestampToleranceSeconds 是允许的时钟偏差窗口，范围 30～900 秒。
 	TimestampToleranceSeconds int `json:",default=300"`
 
-	secret     []byte
-	configured bool
+	secret         []byte
+	previousSecret []byte
+	configured     bool
 }
 
 // FileStorageConf 描述本地文件存储参数。
@@ -783,6 +787,15 @@ func (c *Config) resolveSecrets() error {
 		c.Webhook.secret = []byte(webhookSecret)
 		c.Webhook.configured = true
 	}
+	if prevName := strings.TrimSpace(c.Webhook.PreviousSecretEnv); prevName != "" {
+		prev := os.Getenv(prevName)
+		if prev != "" {
+			if len(prev) < 16 {
+				return fmt.Errorf("回调轮换旧密钥至少 16 字节，当前为 %d", len(prev))
+			}
+			c.Webhook.previousSecret = []byte(prev)
+		}
+	}
 	return nil
 }
 
@@ -900,6 +913,9 @@ func (f FileStorageConf) UploadCleanupInterval() time.Duration {
 
 // Secret 返回已解析的回调签名密钥，未配置时为空。
 func (w WebhookConf) Secret() []byte { return w.secret }
+
+// PreviousSecret 返回轮换窗口内的旧回调签名密钥，未配置时为空。
+func (w WebhookConf) PreviousSecret() []byte { return w.previousSecret }
 
 // Configured 表示回调签名密钥是否已配置。
 func (w WebhookConf) Configured() bool { return w.configured }

@@ -88,7 +88,8 @@ type Store interface {
 	MarkCompleted(ctx context.Context, tenantID, uploaderUserID, uploadID, fileID string) error
 	Cancel(ctx context.Context, tenantID, uploaderUserID, uploadID string) error
 	ListExpired(ctx context.Context, before time.Time, limit int) ([]*ExpiredSession, error)
-	MarkExpired(ctx context.Context, tenantID, uploadID string) error
+	// MarkExpired 尝试抢占过期会话；claimed=true 表示本调用成功转为 expired，方可删分片。
+	MarkExpired(ctx context.Context, tenantID, uploadID string) (claimed bool, err error)
 }
 
 const insertSessionQuery = `INSERT INTO upload_sessions
@@ -108,10 +109,19 @@ JOIN upload_sessions s ON s.id = p.upload_id
 WHERE p.upload_id = $1::uuid AND s.tenant_id = $2::uuid
 ORDER BY p.part_index`
 
+// 仅 uploading 且未过期的会话可登记新分片，避免与过期清理竞态写入脏分片。
 const addPartQuery = `INSERT INTO upload_parts (upload_id, part_index, size_bytes, sha256)
 SELECT $1::uuid, $2, $3, $4
-WHERE EXISTS (SELECT 1 FROM upload_sessions WHERE id = $1::uuid AND tenant_id = $5::uuid)
+WHERE EXISTS (
+    SELECT 1 FROM upload_sessions
+    WHERE id = $1::uuid AND tenant_id = $5::uuid
+      AND status = 'uploading' AND expires_at > now()
+)
 ON CONFLICT (upload_id, part_index) DO NOTHING`
+
+const findSessionStatusQuery = `SELECT status, expires_at > now()
+FROM upload_sessions
+WHERE id = $1::uuid AND tenant_id = $2::uuid`
 
 const findPartQuery = `SELECT p.sha256
 FROM upload_parts p
@@ -135,14 +145,15 @@ WHERE tenant_id = $1::uuid AND uploader_user_id = $2::uuid AND id = $3::uuid AND
 const cancelSessionQuery = `UPDATE upload_sessions SET status = 'canceled', updated_at = now()
 WHERE tenant_id = $1::uuid AND uploader_user_id = $2::uuid AND id = $3::uuid AND status = 'uploading'`
 
+// 仅清理 uploading：merging 会话可能正在读分片，不可与清理并发删盘。
 const listExpiredQuery = `SELECT tenant_id::text, id::text
 FROM upload_sessions
-WHERE expires_at <= $1 AND status IN ('uploading', 'merging')
+WHERE expires_at <= $1 AND status = 'uploading'
 ORDER BY expires_at ASC
 LIMIT $2`
 
 const markExpiredQuery = `UPDATE upload_sessions SET status = 'expired', updated_at = now()
-WHERE tenant_id = $1::uuid AND id = $2::uuid AND status IN ('uploading', 'merging')`
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'uploading'`
 
 // PostgresStore 基于唯一 database/sql 连接池存取上传会话。
 type PostgresStore struct {
@@ -242,13 +253,29 @@ func (s *PostgresStore) AddPart(ctx context.Context, tenantID, uploadID string,
 
 	var existing string
 	err = s.db.QueryRowContext(ctx, findPartQuery, uploadID, index, tenantID).Scan(&existing)
+	if err == nil {
+		return false, existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, "", fmt.Errorf("查询既有分片失败: %w", err)
+	}
+	// 无既有分片：区分会话不存在 / 过期 / 状态冲突，供 PutPart 与清理竞态验收。
+	var status string
+	var stillValid bool
+	err = s.db.QueryRowContext(ctx, findSessionStatusQuery, uploadID, tenantID).Scan(&status, &stillValid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", ErrNotFound
 	}
 	if err != nil {
-		return false, "", fmt.Errorf("查询既有分片失败: %w", err)
+		return false, "", fmt.Errorf("查询上传会话状态失败: %w", err)
 	}
-	return false, existing, nil
+	if status == StatusExpired || !stillValid {
+		return false, "", ErrExpired
+	}
+	if status != StatusUploading {
+		return false, "", ErrStateConflict
+	}
+	return false, "", ErrNotFound
 }
 
 // DeletePart 删除仍持有指定摘要的分片记录，用于登记成功但落盘失败的补偿。
@@ -393,15 +420,21 @@ func (s *PostgresStore) ListExpired(ctx context.Context, before time.Time, limit
 	return sessions, nil
 }
 
-// MarkExpired 把仍处于 uploading/merging 的会话标记为 expired。
-func (s *PostgresStore) MarkExpired(ctx context.Context, tenantID, uploadID string) error {
+// MarkExpired 原子地把仍处于 uploading 的会话标记为 expired。
+// claimed=false 表示会话已不在 uploading（例如已进入 merging 或已被其它清理抢占），调用方不得删分片。
+func (s *PostgresStore) MarkExpired(ctx context.Context, tenantID, uploadID string) (bool, error) {
 	if err := validateOwners(tenantID, "", uploadID); err != nil {
-		return err
+		return false, err
 	}
-	if _, err := s.db.ExecContext(ctx, markExpiredQuery, tenantID, uploadID); err != nil {
-		return fmt.Errorf("标记会话过期失败: %w", err)
+	result, err := s.db.ExecContext(ctx, markExpiredQuery, tenantID, uploadID)
+	if err != nil {
+		return false, fmt.Errorf("标记会话过期失败: %w", err)
 	}
-	return nil
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("读取会话过期标记结果失败: %w", err)
+	}
+	return affected > 0, nil
 }
 
 // rowScanner 抽象 QueryRow 与事务内 QueryRow 的共同能力。

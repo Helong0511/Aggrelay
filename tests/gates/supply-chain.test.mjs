@@ -113,8 +113,8 @@ test("G10-06 验签脚本固定身份、绑定摘要、失败即拒绝", () => {
 test("G10-07 发布工作流：最小权限、平台 provenance、签名与验签闭环", () => {
   assert.match(releaseYml, /id-token: write/, "缺少 OIDC 权限，keyless 无法签发短时证书");
   assert.match(releaseYml, /attestations: write/, "缺少 attestation 持久化权限");
-  assert.match(releaseYml, /sigstore\/cosign-installer@v4\.1\.3/);
-  assert.match(releaseYml, /actions\/attest-build-provenance@v3/,
+  assert.match(releaseYml, /sigstore\/cosign-installer@[0-9a-f]{40}\s+#\s*v4\.1\.3/);
+  assert.match(releaseYml, /actions\/attest-build-provenance@[0-9a-f]{40}\s+#\s*v3/,
     "provenance 必须由平台 action 签发，不能用 run: 自签");
   assert.match(releaseYml, /sign-artifacts\.sh dist\/secure/);
   assert.match(releaseYml, /verify-signatures\.sh dist\/secure/);

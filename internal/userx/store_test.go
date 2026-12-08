@@ -146,7 +146,9 @@ func TestVerifyLoginMFARejectsReusedChallenge(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{
 			"secret", "pending", "pending_at", "enabled", "failed", "locked",
 			"recovery", "jti", "step",
-		}).AddRow([]byte{}, []byte{}, nil, true, 0, nil, []byte(`[]`), "reused-jti", int64(0)))
+		}).AddRow([]byte{}, []byte{}, nil, true, 0, nil, []byte(`[]`), "other-jti", int64(0)))
+	mock.ExpectQuery("SELECT EXISTS").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
 
 	err = store.VerifyLoginMFA(context.Background(), testTenant, testUser,

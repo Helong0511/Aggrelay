@@ -248,7 +248,7 @@ type ChallengeTicket struct {
 	ExpiresAt int64  `json:"exp"`
 }
 
-// TicketManager 签发与校验 HMAC-SHA256 挑战票据，配合 user_mfa.last_challenge_jti
+// TicketManager 签发与校验 HMAC-SHA256 挑战票据，配合 user_mfa_challenge_jtis
 // 实现一次性消费（防止同一票据反复换取访问令牌）。
 type TicketManager struct {
 	key []byte

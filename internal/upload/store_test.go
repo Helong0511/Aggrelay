@@ -2,6 +2,7 @@ package upload
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"regexp"
 	"strings"
@@ -105,6 +106,27 @@ func TestAddPartReturnsExistingDigestOnConflict(t *testing.T) {
 	}
 	if created || existing != testOtherSHA {
 		t.Fatalf("冲突时应返回既有摘要，实际 created=%v sha=%s", created, existing)
+	}
+}
+
+func TestAddPartRejectsExpiredOrNonUploadingSession(t *testing.T) {
+	store, mock := newMockStore(t)
+	mock.ExpectExec(normalize(addPartQuery)).
+		WithArgs(testUploadID, 1, 4, testSHA256, testTenant).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(normalize(findPartQuery)).
+		WithArgs(testUploadID, 1, testTenant).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(normalize(findSessionStatusQuery)).
+		WithArgs(testUploadID, testTenant).
+		WillReturnRows(sqlmock.NewRows([]string{"status", "valid"}).AddRow(StatusExpired, false))
+
+	_, _, err := store.AddPart(context.Background(), testTenant, testUploadID, 1, 4, testSHA256)
+	if !errors.Is(err, ErrExpired) {
+		t.Fatalf("过期会话登记分片应返回 ErrExpired, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL 期望未满足: %v", err)
 	}
 }
 

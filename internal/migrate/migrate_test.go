@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -128,6 +129,64 @@ func TestRunnerApplyIdempotent(t *testing.T) {
 		"BEGIN;\nINSERT INTO "+table+" (id) VALUES (2) ON CONFLICT DO NOTHING;\nCOMMIT;")
 	if _, err := runner.Run(ctx, dir, false); err == nil {
 		t.Fatal("已应用迁移被修改时应返回错误")
+	}
+}
+
+func TestRunnerSerializesWithAdvisoryLock(t *testing.T) {
+	dsn := os.Getenv("AGGRELAY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("未设置 AGGRELAY_TEST_DATABASE_URL，跳过真实数据库集成测试")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("数据库连通性检查失败: %v", err)
+	}
+
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	v := "9003_lock_" + suffix
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, v+".sql"),
+		"BEGIN;\nSELECT pg_sleep(1.5);\nCOMMIT;")
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, "DELETE FROM "+TableName+" WHERE version = $1", v)
+	})
+
+	runner, err := NewRunner(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := runner.Run(ctx, dir, false)
+		done <- err
+	}()
+	<-started
+	time.Sleep(200 * time.Millisecond)
+
+	probe, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("探测连接失败: %v", err)
+	}
+	defer probe.Close()
+	var acquired bool
+	if err := probe.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", migrateLockID).Scan(&acquired); err != nil {
+		t.Fatalf("探测 advisory lock 失败: %v", err)
+	}
+	if acquired {
+		_, _ = probe.ExecContext(ctx, "SELECT pg_advisory_unlock($1)", migrateLockID)
+		t.Fatal("迁移进行中时其它连接不得抢到同一把锁")
+	}
+
+	if err := <-done; err != nil {
+		t.Fatalf("持锁迁移失败: %v", err)
 	}
 }
 

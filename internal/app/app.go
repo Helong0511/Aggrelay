@@ -305,7 +305,7 @@ func New(cfg *config.Config) (*App, error) {
 	// 回调签名密钥可选；未配置时仅回调接口返回 503，其他接口照常运行。
 	var webhookVerifier *webhook.Verifier
 	if cfg.Webhook.Configured() {
-		webhookVerifier, err = webhook.NewVerifier(cfg.Webhook.Secret(), cfg.Webhook.Tolerance())
+		webhookVerifier, err = webhook.NewVerifier(cfg.Webhook.Secret(), cfg.Webhook.Tolerance(), cfg.Webhook.PreviousSecret())
 		if err != nil {
 			return nil, err
 		}

@@ -80,10 +80,13 @@ api.interceptors.request.use(config => {
     config.headers.Authorization = 'Bearer ' + token
   }
 
-  // 2. Idempotency-Key（Aggrelay 强制）
+  // 2. Idempotency-Key（Aggrelay 强制）；调用方已显式传入时不得覆盖
   const method = (config.method || '').toLowerCase()
   if (['post', 'put', 'delete', 'patch'].includes(method)) {
-    config.headers['Idempotency-Key'] = genIdempotencyKey()
+    const existing = config.headers['Idempotency-Key'] || config.headers['idempotency-key']
+    if (!existing) {
+      config.headers['Idempotency-Key'] = genIdempotencyKey()
+    }
   }
 
   // 3. 语言：与后端 httpx.LanguageMiddleware 的协商契约保持一致。

@@ -800,7 +800,15 @@ func (s *Store) VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code,
 	if !row.enabled {
 		return ErrMFANotEnabled
 	}
-	if row.challengeJTI == jti {
+	var used bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(
+            SELECT 1 FROM user_mfa_challenge_jtis
+            WHERE user_id = $1::uuid AND jti = $2)`,
+		userID, jti).Scan(&used); err != nil {
+		return fmt.Errorf("查询挑战票据是否已用失败: %w", err)
+	}
+	if used || row.challengeJTI == jti {
 		return ErrChallengeUsed
 	}
 	if lockedAt(row, now) {
@@ -817,6 +825,12 @@ func (s *Store) VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code,
 	step := outcome.step
 	if outcome.method != "totp" {
 		step = row.lastLoginStep
+	}
+	if _, err = tx.ExecContext(ctx,
+		`INSERT INTO user_mfa_challenge_jtis (user_id, tenant_id, jti)
+         VALUES ($1::uuid, $2::uuid, $3)`,
+		userID, tenantID, jti); err != nil {
+		return fmt.Errorf("记录已用挑战票据失败: %w", err)
 	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE user_mfa SET last_challenge_jti = $3, last_login_step = $4,

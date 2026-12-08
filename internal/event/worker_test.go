@@ -25,11 +25,11 @@ type failedCall struct {
 func (f *fakeWorkerStore) ClaimBatch(_ context.Context, _ int, _ time.Duration) ([]*Event, error) {
 	return f.claimed, f.claimErr
 }
-func (f *fakeWorkerStore) MarkDelivered(_ context.Context, id string) error {
+func (f *fakeWorkerStore) MarkDelivered(_ context.Context, id string, _ time.Time) error {
 	f.delivered = append(f.delivered, id)
 	return nil
 }
-func (f *fakeWorkerStore) MarkFailed(_ context.Context, id, message string, retryAt time.Time, dead bool) error {
+func (f *fakeWorkerStore) MarkFailed(_ context.Context, id, message string, retryAt, _ time.Time, dead bool) error {
 	f.failed = append(f.failed, failedCall{id: id, message: message, retryAt: retryAt, dead: dead})
 	return nil
 }
@@ -58,6 +58,7 @@ func (c *fakeConsumer) Process(_ context.Context, e *Event) error {
 }
 
 func workerSampleEvent(attempts int) *Event {
+	lease := time.Now().UTC().Add(time.Minute)
 	return &Event{
 		ID:            "11111111-1111-1111-1111-111111111111",
 		TenantID:      "22222222-2222-2222-2222-222222222222",
@@ -70,6 +71,7 @@ func workerSampleEvent(attempts int) *Event {
 		Status:        StatusDelivering,
 		Attempts:      attempts,
 		AvailableAt:   time.Now().UTC(),
+		LockedUntil:   &lease,
 		OccurredAt:    time.Now().UTC(),
 		CreatedAt:     time.Now().UTC(),
 	}

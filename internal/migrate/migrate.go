@@ -18,6 +18,9 @@ import (
 // TableName 是迁移版本记录表名。
 const TableName = "schema_migrations"
 
+// migrateLockID 是跨进程迁移互斥的 PostgreSQL advisory lock 标识（ASCII "AggMig20"）。
+const migrateLockID int64 = 0x4167674d69673230
+
 // createTableSQL 由迁移工具自行建立版本表，先于任何业务迁移。
 const createTableSQL = `CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY,
@@ -118,10 +121,23 @@ func (r *Runner) Run(ctx context.Context, dir string, dryRun bool) (Result, erro
 		return res, nil
 	}
 
-	if _, err := r.db.ExecContext(ctx, createTableSQL); err != nil {
+	// 会话级 advisory lock：连接池会换连接，必须占用专用 Conn 直到迁移结束。
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("获取迁移互斥连接失败: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrateLockID); err != nil {
+		return Result{}, fmt.Errorf("获取迁移跨进程锁失败: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", migrateLockID)
+	}()
+
+	if _, err := conn.ExecContext(ctx, createTableSQL); err != nil {
 		return Result{}, fmt.Errorf("创建迁移记录表失败: %w", err)
 	}
-	applied, err := r.applied(ctx)
+	applied, err := r.appliedOn(ctx, conn)
 	if err != nil {
 		return Result{}, err
 	}
@@ -141,10 +157,10 @@ func (r *Runner) Run(ctx context.Context, dir string, dryRun bool) (Result, erro
 			continue
 		}
 		// 迁移文件自带 BEGIN/COMMIT，整体作为一次调用执行，失败由数据库回滚。
-		if _, err := r.db.ExecContext(ctx, string(content)); err != nil {
+		if _, err := conn.ExecContext(ctx, string(content)); err != nil {
 			return res, fmt.Errorf("执行迁移 %s 失败: %w", f.Version, err)
 		}
-		if _, err := r.db.ExecContext(ctx,
+		if _, err := conn.ExecContext(ctx,
 			"INSERT INTO "+TableName+" (version, checksum) VALUES ($1, $2) ON CONFLICT (version) DO NOTHING",
 			f.Version, sum); err != nil {
 			return res, fmt.Errorf("记录迁移 %s 失败: %w", f.Version, err)
@@ -154,10 +170,19 @@ func (r *Runner) Run(ctx context.Context, dir string, dryRun bool) (Result, erro
 	return res, nil
 }
 
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // applied 读取已应用版本与校验和；记录表不存在时返回空集合。
 func (r *Runner) applied(ctx context.Context) (map[string]string, error) {
+	return r.appliedOn(ctx, r.db)
+}
+
+func (r *Runner) appliedOn(ctx context.Context, q queryRower) (map[string]string, error) {
 	var exists bool
-	if err := r.db.QueryRowContext(ctx,
+	if err := q.QueryRowContext(ctx,
 		"SELECT to_regclass($1) IS NOT NULL", "public."+TableName).Scan(&exists); err != nil {
 		return nil, fmt.Errorf("检查迁移记录表失败: %w", err)
 	}
@@ -165,7 +190,7 @@ func (r *Runner) applied(ctx context.Context) (map[string]string, error) {
 	if !exists {
 		return out, nil
 	}
-	rows, err := r.db.QueryContext(ctx, "SELECT version, checksum FROM "+TableName)
+	rows, err := q.QueryContext(ctx, "SELECT version, checksum FROM "+TableName)
 	if err != nil {
 		return nil, fmt.Errorf("读取迁移记录失败: %w", err)
 	}

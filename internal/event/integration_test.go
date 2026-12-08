@@ -102,14 +102,14 @@ func TestIntegrationOutboxLifecycle(t *testing.T) {
 	if claimed.Attempts != 1 || claimed.Status != event.StatusDelivering || claimed.LockedUntil == nil {
 		t.Fatalf("领取结果不符: %+v", claimed)
 	}
-	if err := store.MarkDelivered(ctx, first.ID); err != nil {
+	if err := store.MarkDelivered(ctx, first.ID, *claimed.LockedUntil); err != nil {
 		t.Fatalf("标记投递成功失败: %v", err)
 	}
 	delivered, err := store.GetByTenantAndID(ctx, tenantID, first.ID)
 	if err != nil || delivered.Status != event.StatusDelivered || delivered.DeliveredAt == nil {
 		t.Fatalf("投递后状态不符: %+v err=%v", delivered, err)
 	}
-	if err := store.MarkDelivered(ctx, first.ID); !errors.Is(err, event.ErrConflict) {
+	if err := store.MarkDelivered(ctx, first.ID, *claimed.LockedUntil); !errors.Is(err, event.ErrConflict) {
 		t.Fatalf("重复标记应返回 ErrConflict, got %v", err)
 	}
 
@@ -117,8 +117,8 @@ func TestIntegrationOutboxLifecycle(t *testing.T) {
 	if err := store.Append(ctx, retryable); err != nil {
 		t.Fatalf("追加可重试事件失败: %v", err)
 	}
-	claimMine(t, ctx, store, retryable.ID)
-	if err := store.MarkFailed(ctx, retryable.ID, "temporary", time.Now().UTC(), false); err != nil {
+	retryClaim := claimMine(t, ctx, store, retryable.ID)
+	if err := store.MarkFailed(ctx, retryable.ID, "temporary", time.Now().UTC(), *retryClaim.LockedUntil, false); err != nil {
 		t.Fatalf("标记失败事件失败: %v", err)
 	}
 	failed, _ := store.GetByTenantAndID(ctx, tenantID, retryable.ID)
@@ -134,8 +134,8 @@ func TestIntegrationOutboxLifecycle(t *testing.T) {
 	if err := store.Append(ctx, dead); err != nil {
 		t.Fatalf("追加死信事件失败: %v", err)
 	}
-	claimMine(t, ctx, store, dead.ID)
-	if err := store.MarkFailed(ctx, dead.ID, "permanent", time.Now().UTC(), true); err != nil {
+	deadClaim := claimMine(t, ctx, store, dead.ID)
+	if err := store.MarkFailed(ctx, dead.ID, "permanent", time.Now().UTC(), *deadClaim.LockedUntil, true); err != nil {
 		t.Fatalf("标记死信失败: %v", err)
 	}
 	if _, err := store.RetryDead(ctx, tenantID, dead.ID); err != nil {
@@ -216,6 +216,13 @@ func TestIntegrationClaimReclaimsExpiredLease(t *testing.T) {
 	reclaimed := claimMineWithLease(t, ctx, store, ev.ID, 30*time.Second)
 	if reclaimed.Attempts != 2 || reclaimed.Status != event.StatusDelivering {
 		t.Fatalf("租约过期后应被重新领取: %+v", reclaimed)
+	}
+	// 旧 Worker 持有过期租约 token，不得改写已被新 Worker 领取的事件。
+	if err := store.MarkDelivered(ctx, ev.ID, *firstClaim.LockedUntil); !errors.Is(err, event.ErrConflict) {
+		t.Fatalf("旧租约 fencing 必须失败, got %v", err)
+	}
+	if err := store.MarkDelivered(ctx, ev.ID, *reclaimed.LockedUntil); err != nil {
+		t.Fatalf("新租约应能标记投递成功: %v", err)
 	}
 }
 

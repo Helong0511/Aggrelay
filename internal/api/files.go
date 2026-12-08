@@ -60,7 +60,7 @@ type fileMetaStore interface {
 	GetByTenantUploaderAndHash(ctx context.Context, tenantID, uploaderUserID, sha256 string) (*filemeta.FileMeta, error)
 	ListByTenant(ctx context.Context, tenantID string, opts filemeta.ListOptions) ([]*filemeta.FileMeta, error)
 	MarkDeleted(ctx context.Context, tenantID, id string) error
-	Restore(ctx context.Context, tenantID, id string) error
+	Restore(ctx context.Context, tenantID, id string, objectCheck ...func(objectKey string) error) error
 }
 
 // FileHandler 提供流式文件上传与下载。
@@ -442,23 +442,26 @@ func (h *FileHandler) Restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.objects.HeadObject(r.Context(), meta.ObjectKey); err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
+	// 在文件级锁内校验对象并恢复，与物理清理互斥。
+	err = h.meta.Restore(r.Context(), claims.TenantID, meta.ID, func(objectKey string) error {
+		if _, err := h.objects.HeadObject(r.Context(), objectKey); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				return filemeta.ErrObjectMissing
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, filemeta.ErrObjectMissing) {
 			writeError(w, http.StatusConflict, "file_object_missing", "文件内容已被清理，无法恢复")
 			return
 		}
-		logx.WithContext(r.Context()).Errorf("检查文件对象失败: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
-		return
-	}
-
-	if err := h.meta.Restore(r.Context(), claims.TenantID, meta.ID); err != nil {
 		if errors.Is(err, filemeta.ErrNotFound) {
-			// 并发下状态已变化，按不存在处理，避免存在性探测。
 			writeError(w, http.StatusNotFound, "file_not_found", "文件不存在")
 			return
 		}
-		logx.WithContext(r.Context()).Errorf("恢复文件元数据失败: %v", err)
+		logx.WithContext(r.Context()).Errorf("恢复文件失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
 		return
 	}

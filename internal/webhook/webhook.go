@@ -51,23 +51,34 @@ type Meta struct {
 	Timestamp    time.Time
 }
 
-// Verifier 校验回调签名。密钥只保存在内存，支持后续轮换扩展。
+// Verifier 校验回调签名。密钥只保存在内存；可同时挂载轮换期旧密钥。
 type Verifier struct {
-	secret    []byte
+	secrets   [][]byte
 	tolerance time.Duration
 	now       func() time.Time
 }
 
 // NewVerifier 构造签名校验器。密钥至少 16 字节，时间窗必须在 30 秒到 15 分钟之间。
-func NewVerifier(secret []byte, tolerance time.Duration) (*Verifier, error) {
+// previous 可选，用于密钥轮换窗口内同时接受旧签名。
+func NewVerifier(secret []byte, tolerance time.Duration, previous ...[]byte) (*Verifier, error) {
 	if len(secret) < MinSecretBytes {
 		return nil, fmt.Errorf("回调签名密钥至少 %d 字节", MinSecretBytes)
 	}
 	if tolerance < 30*time.Second || tolerance > 15*time.Minute {
 		return nil, errors.New("回调时间窗必须在 30 秒到 15 分钟之间")
 	}
+	secrets := [][]byte{append([]byte(nil), secret...)}
+	for _, prev := range previous {
+		if len(prev) == 0 {
+			continue
+		}
+		if len(prev) < MinSecretBytes {
+			return nil, fmt.Errorf("回调轮换旧密钥至少 %d 字节", MinSecretBytes)
+		}
+		secrets = append(secrets, append([]byte(nil), prev...))
+	}
 	return &Verifier{
-		secret:    append([]byte(nil), secret...),
+		secrets:   secrets,
 		tolerance: tolerance,
 		now:       time.Now,
 	}, nil
@@ -75,7 +86,8 @@ func NewVerifier(secret []byte, tolerance time.Duration) (*Verifier, error) {
 
 // Verify 按方法、路径、请求头与原始请求体验证签名、时间窗与字段格式。
 // 先校验字段格式，再校验时间窗，最后用常量时间比较签名。
-// 签名串绑定 method、path、event_id、nonce，防止改路径或改事件头后复用同一签名。
+// 签名串绑定 method、path、event_id、event_type、event_version、nonce，
+// 防止改路径或改事件头后复用同一签名。
 func (v *Verifier) Verify(method, path string, header http.Header, body []byte) (Meta, error) {
 	method = strings.TrimSpace(method)
 	path = strings.TrimSpace(path)
@@ -125,8 +137,15 @@ func (v *Verifier) Verify(method, path string, header http.Header, body []byte) 
 		return Meta{}, fmt.Errorf("%w: 时间戳超出允许窗口", ErrInvalidSignature)
 	}
 
-	expected := v.signPayload(timestampRaw, method, path, eventID, nonce, body)
-	if !hmac.Equal(expected, provided) {
+	matched := false
+	for _, secret := range v.secrets {
+		expected := signPayload(secret, timestampRaw, method, path, eventID, eventType, versionRaw, nonce, body)
+		if hmac.Equal(expected, provided) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		return Meta{}, ErrInvalidSignature
 	}
 
@@ -140,13 +159,14 @@ func (v *Verifier) Verify(method, path string, header http.Header, body []byte) 
 }
 
 // Sign 生成签名头取值，供测试与对端联调参考；生产密钥不得出现在日志中。
-// 签名内容为 <timestamp>.<METHOD>.<path>.<event_id>.<nonce>.<body>。
-func (v *Verifier) Sign(timestamp, method, path, eventID, nonce string, body []byte) string {
-	return signaturePrefix + hex.EncodeToString(v.signPayload(timestamp, method, path, eventID, nonce, body))
+// 签名内容为 <timestamp>.<METHOD>.<path>.<event_id>.<event_type>.<event_version>.<nonce>.<body>。
+func (v *Verifier) Sign(timestamp, method, path, eventID, eventType, eventVersion, nonce string, body []byte) string {
+	return signaturePrefix + hex.EncodeToString(
+		signPayload(v.secrets[0], timestamp, method, path, eventID, eventType, eventVersion, nonce, body))
 }
 
-func (v *Verifier) signPayload(timestamp, method, path, eventID, nonce string, body []byte) []byte {
-	mac := hmac.New(sha256.New, v.secret)
+func signPayload(secret []byte, timestamp, method, path, eventID, eventType, eventVersion, nonce string, body []byte) []byte {
+	mac := hmac.New(sha256.New, secret)
 	_, _ = mac.Write([]byte(timestamp))
 	_, _ = mac.Write([]byte("."))
 	_, _ = mac.Write([]byte(method))
@@ -154,6 +174,10 @@ func (v *Verifier) signPayload(timestamp, method, path, eventID, nonce string, b
 	_, _ = mac.Write([]byte(path))
 	_, _ = mac.Write([]byte("."))
 	_, _ = mac.Write([]byte(eventID))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write([]byte(eventType))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write([]byte(eventVersion))
 	_, _ = mac.Write([]byte("."))
 	_, _ = mac.Write([]byte(nonce))
 	_, _ = mac.Write([]byte("."))

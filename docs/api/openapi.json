@@ -2659,7 +2659,7 @@
         ],
         "operationId": "receiveWebhook",
         "summary": "接收外部签名回调",
-        "description": "外部系统回调入口，不使用 Bearer 认证，改为校验 HMAC-SHA256 签名、时间戳窗口、Nonce、事件类型、事件版本与事件标识。签名内容为 \"<timestamp>.<METHOD>.<path>.<event_id>.<nonce>.<原始请求体>\"（path 为含租户与 provider 的完整请求路径），签名头格式为 sha256=<小写十六进制>。租户标识由路径显式提供。回调按 (tenant_id, provider, external_event_id) 唯一去重：首次接收在同一事务内写入入站记录与 Outbox 事件并返回 202；重复回调返回 200 duplicate 且不产生副作用。未配置回调签名密钥时返回 503 webhook_not_configured。请求体上限 64 KiB。",
+        "description": "外部系统回调入口，不使用 Bearer 认证，改为校验 HMAC-SHA256 签名、时间戳窗口、Nonce、事件类型、事件版本与事件标识。签名内容为 \"<timestamp>.<METHOD>.<path>.<event_id>.<event_type>.<event_version>.<nonce>.<原始请求体>\"（path 为含租户与 provider 的完整请求路径），签名头格式为 sha256=<小写十六进制>。租户标识由路径显式提供。回调按 (tenant_id, provider, external_event_id) 唯一去重：首次接收在同一事务内写入入站记录与 Outbox 事件并返回 202；重复回调返回 200 duplicate 且不产生副作用。未配置回调签名密钥时返回 503 webhook_not_configured。请求体上限 64 KiB。",
         "security": [],
         "parameters": [
           {
@@ -3961,7 +3961,7 @@
         ],
         "operationId": "verifyMFAChallenge",
         "summary": "用挑战票据与谷歌验证码换取访问令牌",
-        "description": "登录第二步；密码正确且开启 TOTP 时由登录接口返回 202 与 5 分钟有效的 HMAC 挑战票据。票据 jti 在事务内一次性消费，同一验证码时间步不可重放；也可用一次性恢复码。",
+        "description": "登录第二步；密码正确且开启 TOTP 时由登录接口返回 202 与 5 分钟有效的 HMAC 挑战票据。票据 jti 在事务内写入已用表一次性消费（不只覆盖最后一次），同一验证码时间步不可重放；也可用一次性恢复码。",
         "security": [],
         "responses": {
           "200": {

@@ -136,7 +136,7 @@ test("G17-03 表集合与迁移最终态一致，不引入第二套结构", () =
   const expected = uniq([...migTables, "schema_migrations"]);
   assert.ok(sameSet(sqlTables, expected),
     `表集合不一致：迁移最终态 ${expected.length} 张，基线 ${sqlTables.length} 张`);
-  assert.equal(sqlTables.length, 22, "标准平台应为 22 张表");
+  assert.equal(sqlTables.length, 23, "标准平台应为 23 张表");
   // 关键字段合并：0001 基础 + 0016 详细设置 + 0018 主体类型
   for (const col of ["subject_type", "parent_user_id", "external_ref", "profile",
     "display_name", "must_change_password", "password_hash", "deleted_at"]) {
@@ -149,10 +149,10 @@ test("G17-03 表集合与迁移最终态一致，不引入第二套结构", () =
     "不得新增迁移中不存在的 tenant_id → tenants 外键");
 });
 
-test("G17-04 47 个索引全部覆盖且无凭空新增", () => {
+test("G17-04 48 个索引全部覆盖且无凭空新增", () => {
   assert.ok(sameSet(sqlIndexes, migIndexes),
     `索引集合不一致：迁移 ${migIndexes.length} 个，基线 ${sqlIndexes.length} 个`);
-  assert.equal(sqlIndexes.length, 47, "索引数量应为 47");
+  assert.equal(sqlIndexes.length, 48, "索引数量应为 48");
   for (const key of ["users_profile_gin_idx", "users_tenant_username_uniq",
     "casbin_rule_p_tenant_subject_idx", "casbin_rule_g_tenant_user_idx",
     "sys_event_outbox_claim_idx", "user_external_tenant_provider_uid_uniq"]) {
@@ -161,10 +161,10 @@ test("G17-04 47 个索引全部覆盖且无凭空新增", () => {
   assert.match(sql04, /USING GIN \(profile\)/, "缺少 profile 的 GIN 索引");
 });
 
-test("G17-05 23 个追加具名约束与外键全部覆盖", () => {
+test("G17-05 24 个追加具名约束与外键全部覆盖", () => {
   assert.ok(sameSet(sqlAdded, migAdded),
     `追加约束集合不一致：迁移 ${migAdded.length} 个，基线 ${sqlAdded.length} 个`);
-  assert.equal(sqlAdded.length, 23, "追加具名约束应为 23 个");
+  assert.equal(sqlAdded.length, 24, "追加具名约束应为 24 个");
   for (const key of ["users_subject_type_check", "users_parent_user_fk",
     "user_external_provider_fk", "casbin_rule_domain_check", "audit_logs_after_check"]) {
     assert.ok(sqlAdded.includes(key), `缺少关键约束 ${key}`);

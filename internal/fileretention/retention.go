@@ -29,10 +29,11 @@ const (
 	MaxBatchesPerRun = 10
 )
 
-// Store 抽象待清理文件的查询与元数据物理删除。
+// Store 抽象待清理文件的查询与带锁物理清理。
 type Store interface {
 	ListPurgeCandidates(ctx context.Context, cutoff time.Time, limit int) ([]*filemeta.PurgedFile, error)
-	DeletePurged(ctx context.Context, tenantID, id string) error
+	PurgeOne(ctx context.Context, tenantID, id string,
+		deleteObject func(ctx context.Context, objectKey string) error) error
 }
 
 // ObjectDeleter 抽象磁盘对象删除。
@@ -149,14 +150,16 @@ func PurgeOnce(ctx context.Context, store Store, objects ObjectDeleter, recorder
 			return removed
 		}
 		for _, f := range candidates {
-			if err := objects.DeleteObject(ctx, f.ObjectKey); err != nil &&
-				!errors.Is(err, storage.ErrNotFound) {
-				logx.Errorf("删除过期对象 %s 失败: %v", f.ObjectKey, err)
-				continue
-			}
-			if err := store.DeletePurged(ctx, f.TenantID, f.ID); err != nil {
+			err := store.PurgeOne(ctx, f.TenantID, f.ID, func(ctx context.Context, objectKey string) error {
+				if err := objects.DeleteObject(ctx, objectKey); err != nil &&
+					!errors.Is(err, storage.ErrNotFound) {
+					return err
+				}
+				return nil
+			})
+			if err != nil {
 				if !errors.Is(err, filemeta.ErrNotFound) {
-					logx.Errorf("物理删除文件元数据 %s 失败: %v", f.ID, err)
+					logx.Errorf("物理清理文件 %s 失败: %v", f.ID, err)
 				}
 				continue
 			}

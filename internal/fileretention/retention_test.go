@@ -35,9 +35,15 @@ func (f *fakeStore) ListPurgeCandidates(_ context.Context, _ time.Time, _ int) (
 	return out, nil
 }
 
-func (f *fakeStore) DeletePurged(_ context.Context, _ string, id string) error {
+func (f *fakeStore) PurgeOne(_ context.Context, _ string, id string,
+	deleteObject func(context.Context, string) error) error {
 	if f.deleteErr != nil {
 		return f.deleteErr
+	}
+	if deleteObject != nil {
+		if err := deleteObject(context.Background(), testObjectKey); err != nil {
+			return err
+		}
 	}
 	f.deleteIDs = append(f.deleteIDs, id)
 	return nil

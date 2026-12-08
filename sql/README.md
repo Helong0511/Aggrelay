@@ -15,7 +15,7 @@
 | 缺口 | 增量迁移的现状 | `sql/` 基线怎么补 |
 | --- | --- | --- |
 | 没有建库语句 | 0001 假定库已存在；`CREATE ROLE` / `CREATE DATABASE` 只在部署指南正文里 | `01_create_database.sql` 给出完整实例级 DDL |
-| 结构分散在 18 个历史文件 | 0007 先建 `files_status_check('active')` 再改成 `('active','deleted')`；0016 补 17 列；0018 再补 4 列 | `02_create_tables.sql` 合并为**最终态**的 22 张表 |
+| 结构分散在 18 个历史文件 | 0007 先建 `files_status_check('active')` 再改成 `('active','deleted')`；0016 补 17 列；0018 再补 4 列 | `02_create_tables.sql` 合并为**最终态**的 23 张表 |
 | 全新空库没有租户 | 0013 只从 `users` 回填租户；空库 `tenants` 为 0 行，0014/0017/0019 的租户维度策略也随之为空 | `07_seed_data.sql` 显式插入首个租户，使角色与 admin 策略开箱即用 |
 | 没有验收脚本 | 迁移执行成功 ≠ 结构正确 | `verify.sql` 用 `RAISE EXCEPTION` 做断言，可直接接入 CI |
 
@@ -37,7 +37,7 @@ deploy/migrations/*.sql  ──(事实源)──>  sql/*.sql  ──(G17 门禁�
 | --- | --- | --- | --- |
 | — | `README.md` | 本说明文档（含 SQL 语句与创建方法） | — |
 | 1 | `01_create_database.sql` | `CREATE ROLE` / `CREATE DATABASE` / `ALTER DATABASE` / `REVOKE` / `GRANT` | 1 角色 + 1 库 |
-| 2 | `02_create_tables.sql` | 22 张表的完整字段、主键、唯一、表内 CHECK、表/列注释 | 22 表 |
+| 2 | `02_create_tables.sql` | 23 张表的完整字段、主键、唯一、表内 CHECK、表/列注释 | 23 表 |
 | 3 | `03_create_constraints.sql` | 外键、CHECK、域约束（迁移中 `ALTER TABLE ADD CONSTRAINT` 的部分） | 23 约束 |
 | 4 | `04_create_indexes.sql` | 唯一 / 部分 / 表达式 / 复合键集分页 / GIN 索引 | 47 索引 |
 | 5 | `05_create_functions_triggers.sql` | 触发器函数 + 11 个 `BEFORE UPDATE` 数据库事件 | 1 函数 + 11 触发器 |
@@ -202,7 +202,7 @@ Database:
 
 ---
 
-## 6. 表与字段（22 张）
+## 6. 表与字段（23 张）
 
 `02_create_tables.sql` 按下列分组给出完整 `CREATE TABLE`；下面列出分组与关键字段，完整字段类型/默认值/约束见文件本身。
 
@@ -216,7 +216,7 @@ Database:
 | 任务 | `tasks`, `task_receipts` | 状态机、`version` 乐观锁、复合外键同租户 |
 | 事件 | `sys_event_outbox`, `sys_event_inbox`, `sys_webhook_inbox` | Outbox/Inbox 幂等唯一、Webhook 外部事件去重 |
 | 通知 | `notifications` | `(tenant_id, user_id, source_event_id)` 唯一去重 |
-| 用户扩展 | `user_mfa`, `external_identity_providers`, `user_external_identities` | TOTP 密文、恢复码摘要、provider 目录、`credential_ref` |
+| 用户扩展 | `user_mfa`, `user_mfa_challenge_jtis`, `external_identity_providers`, `user_external_identities` | TOTP 密文、恢复码摘要、已用挑战 jti、provider 目录、`credential_ref` |
 
 一个代表性的完整语句（`users`，合并 0001 + 0016 + 0018 的最终态，节选）：
 
@@ -255,7 +255,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 ---
 
-## 7. 索引（47 个）
+## 7. 索引（48 个）
 
 `04_create_indexes.sql` 中的 47 条语句**逐字取自迁移**，按迁移顺序排列。分类与设计口径：
 
@@ -281,7 +281,7 @@ CREATE INDEX IF NOT EXISTS users_profile_gin_idx
 
 ## 8. 约束
 
-约束分两处：`02_create_tables.sql` 放表内主键 / 唯一 / CHECK，`03_create_constraints.sql` 放迁移中以 `ALTER TABLE ... ADD CONSTRAINT` 追加的 **23 个具名约束**与跨表外键。
+约束分两处：`02_create_tables.sql` 放表内主键 / 唯一 / CHECK，`03_create_constraints.sql` 放迁移中以 `ALTER TABLE ... ADD CONSTRAINT` 追加的 **24 个具名约束**与跨表外键。
 
 | 类别 | 代表语句 |
 | --- | --- |
@@ -462,7 +462,7 @@ WHERE schema_migrations.checksum <> EXCLUDED.checksum;
 
 `verify.sql` 用 4 组断言，全部通过才输出 `VERIFY_OK`：
 
-1. **对象存在性**：22 张表（`to_regclass`）、47 个索引（`pg_indexes`）、6 个视图（`pg_class.relkind='v'`）、11 个触发器（`pg_trigger`）、23 个追加约束（`pg_constraint`）、1 个函数（`to_regprocedure`）。
+1. **对象存在性**：23 张表（`to_regclass`）、48 个索引（`pg_indexes`）、6 个视图（`pg_class.relkind='v'`）、11 个触发器（`pg_trigger`）、24 个追加约束（`pg_constraint`）、1 个函数（`to_regprocedure`）。
 2. **初始化数据**：`tenants >= 1`、`roles >= 6 × 租户数`、`permission_catalog = 40`、`external_identity_providers = 6`、`schema_migrations = 18`、`users = 0`、`p 策略 >= 66 × 租户数`，且 checksum 均为 64 位小写十六进制。
 3. **脱敏与约束生效**：所有视图输出列名不含 `password_hash|secret_enc|recovery_codes|challenge_jti|access_token|refresh_token|client_secret`；不存在 `convalidated = false` 的约束。
 4. **留证输出**：对象数量汇总、触发器清单、迁移版本台账。

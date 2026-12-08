@@ -29,7 +29,10 @@ const gatesDoc = await read("docs/standards/阶段门禁.md");
 
 test("G12-01 并发领取与状态流转使用行锁 / 唯一约束，避免重复与丢失更新", () => {
   assert.match(eventStore, /FOR UPDATE SKIP LOCKED/, "Outbox 多实例领取必须跳过已锁行");
+  assert.match(eventStore, /locked_until = \$/, "Outbox Mark* 必须带租约 fencing");
   assert.match(uploadStore, /FOR UPDATE/, "上传会话状态流转必须加行锁");
+  assert.match(uploadStore, /status = 'uploading' AND expires_at > now\(\)/,
+    "登记分片必须拒绝过期会话");
   assert.match(advisory, /pg_try_advisory_lock/, "后台任务只能有一个 leader");
   assert.match(advisory, /e\.db\.Conn\(ctx\)/, "会话级锁必须绑定专用 *sql.Conn");
   assert.match(idempotency, /Claim\(/, "幂等占位必须以唯一约束原子领取");

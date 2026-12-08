@@ -162,7 +162,7 @@ function goPrev() {
 
 async function download(row) {
   try {
-    await downloadWithAuth(`/api/v1/files/${row.id}/content`, row.file_name)
+    await downloadWithAuth(`/api/v1/files/${row.id}`, row.file_name)
   } catch { notify.error(t('下载失败')) }
 }
 

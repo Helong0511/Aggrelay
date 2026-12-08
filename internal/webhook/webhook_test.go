@@ -1,6 +1,9 @@
 package webhook
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strconv"
@@ -29,7 +32,7 @@ func signedHeader(v *Verifier, timestamp string, body []byte) http.Header {
 	h.Set(HeaderEventVersion, "1")
 	h.Set(HeaderTimestamp, timestamp)
 	h.Set(HeaderNonce, "nonce-abcdefgh")
-	h.Set(HeaderSignature, v.Sign(timestamp, testMethod, testPath, "evt-1001", "nonce-abcdefgh", body))
+	h.Set(HeaderSignature, v.Sign(timestamp, testMethod, testPath, "evt-1001", "payment.succeeded", "1", "nonce-abcdefgh", body))
 	return h
 }
 
@@ -71,6 +74,28 @@ func TestVerifyRejectsTamperedPathOrEventID(t *testing.T) {
 	header.Set(HeaderEventID, "evt-other")
 	if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("改事件标识应返回签名错误, got %v", err)
+	}
+}
+
+func TestVerifyRejectsTamperedEventTypeOrVersion(t *testing.T) {
+	v := newTestVerifier(t)
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	header := signedHeader(v, timestamp, body)
+
+	header.Set(HeaderEventType, "payment.failed")
+	if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("改事件类型应返回签名错误, got %v", err)
+	}
+
+	// 缺少 event_type/version 的旧式签名不得通过。
+	mac := hmac.New(sha256.New, v.secrets[0])
+	_, _ = mac.Write([]byte(timestamp + "." + testMethod + "." + testPath + ".evt-1001.nonce-abcdefgh."))
+	_, _ = mac.Write(body)
+	header = signedHeader(v, timestamp, body)
+	header.Set(HeaderSignature, signaturePrefix+hex.EncodeToString(mac.Sum(nil)))
+	if _, err := v.Verify(testMethod, testPath, header, body); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("缺少 event_type/version 的旧签名应被拒绝, got %v", err)
 	}
 }
 
@@ -129,5 +154,24 @@ func TestNewVerifierRejectsWeakSecretAndWindow(t *testing.T) {
 	}
 	if _, err := NewVerifier([]byte("0123456789abcdef"), 10*time.Second); err == nil {
 		t.Fatal("过小时间窗应被拒绝")
+	}
+}
+
+func TestVerifyAcceptsPreviousSecretDuringRotation(t *testing.T) {
+	current := []byte("0123456789abcdef0123456789abcdef")
+	previous := []byte("fedcba9876543210fedcba9876543210")
+	v, err := NewVerifier(current, 5*time.Minute, previous)
+	if err != nil {
+		t.Fatalf("构造双密钥校验器失败: %v", err)
+	}
+	old, err := NewVerifier(previous, 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"id":"evt-1001"}`)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	header := signedHeader(old, timestamp, body)
+	if _, err := v.Verify(testMethod, testPath, header, body); err != nil {
+		t.Fatalf("轮换窗口内旧密钥签名应通过: %v", err)
 	}
 }

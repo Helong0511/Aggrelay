@@ -112,7 +112,8 @@ ALTER TABLE casbin_rule ADD CONSTRAINT casbin_rule_subject_check
     CHECK (v0 = '' OR v0 ~ '^[a-zA-Z0-9._:-]{1,128}$');
 
 -- ----------------------------------------------------------------------------
--- 5. user_mfa / user_external_identities：跨表外键（0018，共 3 个）
+-- 5. user_mfa / user_external_identities / user_mfa_challenge_jtis：跨表外键
+--    （0018 共 3 个 + 0020 共 1 个）
 -- ----------------------------------------------------------------------------
 ALTER TABLE user_mfa DROP CONSTRAINT IF EXISTS user_mfa_user_fk;
 ALTER TABLE user_mfa ADD CONSTRAINT user_mfa_user_fk
@@ -126,5 +127,9 @@ ALTER TABLE user_external_identities ADD CONSTRAINT user_external_user_fk
 ALTER TABLE user_external_identities DROP CONSTRAINT IF EXISTS user_external_provider_fk;
 ALTER TABLE user_external_identities ADD CONSTRAINT user_external_provider_fk
     FOREIGN KEY (provider) REFERENCES external_identity_providers (name) ON DELETE RESTRICT;
+
+ALTER TABLE user_mfa_challenge_jtis DROP CONSTRAINT IF EXISTS user_mfa_challenge_jtis_user_fk;
+ALTER TABLE user_mfa_challenge_jtis ADD CONSTRAINT user_mfa_challenge_jtis_user_fk
+    FOREIGN KEY (user_id) REFERENCES user_mfa (user_id) ON DELETE CASCADE;
 
 COMMIT;

@@ -3,7 +3,7 @@
 -- 目标 PostgreSQL 16 / UTF-8。
 --
 -- 为什么必须回填：aggrelay-migrate 以 schema_migrations.version + checksum 判断迁移是否已应用。
---   若用本全量基线建库却不回填台账，后续执行 aggrelay-migrate 会重放 0001~0019；
+--   若用本全量基线建库却不回填台账，后续执行 aggrelay-migrate 会重放 0001~0020；
 --   虽然全部语句幂等，但会因「同一版本重复执行」掩盖真实升级路径。
 --   回填的 checksum 必须与 deploy/migrations/*.sql 完全一致，G17 门禁会实时比对。
 --
@@ -31,7 +31,8 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0016_admin_configurable', '462919fdd206ff8c4e05b1b8a1267a6cb99eb98fd326fd131a400aad3ba005e2'),
     ('0017_admin_policy_baseline', '855bf6e843be1b09a9eaf139e6441ade2e2ee45f04008d0c976a88c902e62710'),
     ('0018_user_extensions', '9d026952fa83de2eca26d6dba6816130f1a880adcd71a8ef0a4e601860accaf6'),
-    ('0019_user_extension_policy_baseline', '101c787895f008f190d533a06571666d77bc85f8c9923df3ec0f86df57a5254f')
+    ('0019_user_extension_policy_baseline', '101c787895f008f190d533a06571666d77bc85f8c9923df3ec0f86df57a5254f'),
+    ('0020_mfa_challenge_jtis', '0db6cf96397d1ac4c2deea9c5e31305d05896eb55e1d999e7b71141c6122b579')
 ON CONFLICT (version) DO UPDATE
 SET checksum = EXCLUDED.checksum
 WHERE schema_migrations.checksum <> EXCLUDED.checksum;

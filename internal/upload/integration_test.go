@@ -190,8 +190,9 @@ func TestIntegrationUploadSessionLifecycle(t *testing.T) {
 	if !found {
 		t.Fatal("过期会话应出现在待清理列表中")
 	}
-	if err := store.MarkExpired(ctx, tenantA, expired.ID); err != nil {
-		t.Fatalf("标记过期失败: %v", err)
+	claimed, err := store.MarkExpired(ctx, tenantA, expired.ID)
+	if err != nil || !claimed {
+		t.Fatalf("标记过期失败: claimed=%v err=%v", claimed, err)
 	}
 	if got, err = store.Get(ctx, tenantA, userA, expired.ID); err != nil || got.Status != StatusExpired {
 		t.Fatalf("过期会话状态应为 expired，实际 %+v err=%v", got, err)
