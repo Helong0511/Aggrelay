@@ -296,35 +296,6 @@ func (h *AuthzHandler) change(w http.ResponseWriter, r *http.Request, claims *au
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func validateRoleBinding(w http.ResponseWriter, req roleBindingRequest) (string, string, bool) {
-	userID, ok := normalizeUserID(req.UserID)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_request", "user_id 必须为 UUID")
-		return "", "", false
-	}
-	role, ok := authz.NormalizeRole(req.Role)
-	if !ok || !authz.IsKnownRole(role) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是超级管理员/管理员/财务/营运/操作员/代理/客户")
-		return "", "", false
-	}
-	return userID, role, true
-}
-
-func validatePermission(w http.ResponseWriter, req permissionRequest) (string, string, string, bool) {
-	role, ok := authz.NormalizeRole(req.Role)
-	if !ok || !authz.IsKnownRole(role) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "角色只能是超级管理员/管理员/财务/营运/操作员/代理/客户")
-		return "", "", "", false
-	}
-	obj, act, ok := authz.NormalizePermission(req.Object, req.Action)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_request",
-			"object 必须以 / 开头且不超过 256 字节，action 不能为空且不超过 32 字节")
-		return "", "", "", false
-	}
-	return role, obj, act, true
-}
-
 func permissionReason(role, obj, act string) string {
 	return "role:" + role + " obj:" + obj + " act:" + act
 }

@@ -939,7 +939,7 @@
         ],
         "operationId": "approveRegistration",
         "summary": "审批通过注册申请并创建账号",
-        "description": "需要 Bearer 与 registrations 写权限。默认绑定 member；角色绑定失败时禁用新账号并返回 500。",
+        "description": "需要 Bearer 与 registrations 写权限。默认绑定 customer（客户）；可选 role 为 customer/agent/operator/finance/operations/manager。角色绑定失败时禁用新账号并返回 500。",
         "security": [
           {
             "bearerAuth": []
@@ -5949,9 +5949,14 @@
         "properties": {
           "role": {
             "type": "string",
+            "description": "审批通过时绑定的角色；省略时默认 customer。",
             "enum": [
-              "member",
-              "viewer"
+              "customer",
+              "agent",
+              "operator",
+              "finance",
+              "operations",
+              "manager"
             ]
           }
         }

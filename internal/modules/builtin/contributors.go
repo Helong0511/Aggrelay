@@ -78,6 +78,7 @@ func systemSchedulerModule() module.Module {
 			{Object: "/api/v1/scheduler/jobs", Action: "GET", Code: "system:scheduler:list", Label: "定时任务查看"},
 			{Object: "/api/v1/scheduler/jobs", Action: "POST", Code: "system:scheduler:manage", Label: "定时任务变更"},
 			{Object: "/api/v1/scheduler/jobs", Action: "PUT", Code: "system:scheduler:update", Label: "定时任务更新"},
+			{Object: "/api/v1/scheduler/jobs", Action: "DELETE", Code: "system:scheduler:delete", Label: "定时任务删除"},
 		},
 		menus: []module.MenuSpec{
 			{Path: "/scheduler", LabelKey: "scheduler", Permission: "/api/v1/scheduler/jobs|GET"},

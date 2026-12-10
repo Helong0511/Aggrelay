@@ -70,6 +70,7 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/scheduler/jobs", Action: "GET"},
 		{Object: "/api/v1/scheduler/jobs", Action: "POST"},
 		{Object: "/api/v1/scheduler/jobs", Action: "PUT"},
+		{Object: "/api/v1/scheduler/jobs", Action: "DELETE"},
 		{Object: "/api/v1/open-api/endpoints", Action: "GET"},
 		{Object: "/api/v1/open-api/endpoints", Action: "POST"},
 		{Object: "/api/v1/open-api/endpoints", Action: "PUT"},

@@ -219,7 +219,7 @@ test("G17-08 初始化数据、权限清单与策略四处同源，且不内置�
   const catalogRows = [...sql07.matchAll(
     /^\s*\('(\/api\/v1\/[^']+)',\s*'(GET|POST|PUT|DELETE|PATCH)',\s*'[a-zA-Z]+',/gm)]
     .map((m) => `${m[1]} ${m[2]}`);
-  assert.equal(catalogRows.length, 62, "功能点清单应为 62 条（含用户生命周期）");
+  assert.equal(catalogRows.length, 63, "功能点清单应为 63 条（含用户生命周期与定时任务删除）");
   const migCatalogRows = [...migrationText.matchAll(
     /^\s*\('(\/api\/v1\/[^']+)',\s*'(GET|POST|PUT|DELETE|PATCH)',\s*'[a-zA-Z]+',/gm)]
     .map((m) => `${m[1]} ${m[2]}`);
@@ -238,7 +238,7 @@ test("G17-08 初始化数据、权限清单与策略四处同源，且不内置�
   const sqlPolicyBlocks = (sql07.match(/INSERT\s+INTO\s+casbin_rule/gi) || []).length;
   const migPolicyBlocks = (migrationText.match(/INSERT\s+INTO\s+casbin_rule/gi) || []).length;
   assert.equal(sqlPolicyBlocks, migPolicyBlocks, "Casbin 策略基线块数与迁移不一致");
-  assert.equal(sqlPolicyBlocks, 14, "策略基线应为 14 个 INSERT 块（含用户生命周期）");
+  assert.equal(sqlPolicyBlocks, 15, "策略基线应为 15 个 INSERT 块（含定时任务删除）");
   assert.match(sql07, /ON CONFLICT DO NOTHING/, "策略基线必须幂等且不覆盖管理员自定义授权");
 
   assert.match(sql07, /INSERT INTO tenants/, "标准安装必须初始化首个租户");

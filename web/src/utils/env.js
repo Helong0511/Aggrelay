@@ -35,9 +35,4 @@ export function isTestEnvironment() {
   return shouldShowTestBadge(browserContext())
 }
 
-/** 兼容旧 API：语义是「不显示测试徽标」，不代表已部署到生产。 */
-export function isProduction() {
-  return !isTestEnvironment()
-}
-
 // 环境徽标文案由调用方经 src/i18n 的 testEnv 键渲染，此处不再硬编码单一语言。

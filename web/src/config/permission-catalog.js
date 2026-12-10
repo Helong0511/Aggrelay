@@ -35,7 +35,7 @@ export const PERMISSION_CATALOG = [
   { object: '/api/v1/platform/modules', group: 'platform', actions: ['GET'] },
   // V2.0：系统设置 / 定时任务 / 开放 API
   { object: '/api/v1/system/settings', group: 'system', actions: ['GET', 'PUT'] },
-  { object: '/api/v1/scheduler/jobs', group: 'system', actions: ['GET', 'POST', 'PUT'] },
+  { object: '/api/v1/scheduler/jobs', group: 'system', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   { object: '/api/v1/open-api/endpoints', group: 'platform', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   // 阶段 9：用户主体类型 / 谷歌验证码 / 其它平台授权登录信息。
   {

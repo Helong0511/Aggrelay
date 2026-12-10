@@ -8,18 +8,46 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var (
-	ErrNotFound         = errors.New("定时任务不存在")
-	ErrInvalidArgument  = errors.New("定时任务参数不合法")
-	ErrUnknownHandler   = errors.New("未注册的任务处理器")
-	ErrJobDisabled      = errors.New("定时任务已停用")
+	ErrNotFound        = errors.New("定时任务不存在")
+	ErrInvalidArgument = errors.New("定时任务参数不合法")
+	ErrUnknownHandler  = errors.New("未注册的任务处理器")
+	ErrJobDisabled     = errors.New("定时任务已停用")
+	ErrConflict        = errors.New("定时任务标识已存在")
+	ErrProtectedJob    = errors.New("系统内置定时任务不可删除")
 )
+
+// CreateInput 创建任务定义；handler_key 必须已在 Registry 白名单注册。
+type CreateInput struct {
+	JobKey         string
+	Name           string
+	CronExpr       string
+	HandlerKey     string
+	Enabled        *bool
+	TimeoutSeconds int
+	MaxRetries     int
+	Description    string
+	ModuleCode     string
+}
+
+// UpdateInput 更新任务定义；零值字段表示不修改（Enabled 用指针区分）。
+type UpdateInput struct {
+	Name           *string
+	CronExpr       *string
+	HandlerKey     *string
+	Enabled        *bool
+	TimeoutSeconds *int
+	MaxRetries     *int
+	Description    *string
+}
 
 var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,63}$`)
 
@@ -80,6 +108,22 @@ func (r *Registry) Register(key string, fn HandlerFunc) error {
 func (r *Registry) Get(key string) (HandlerFunc, bool) {
 	fn, ok := r.handlers[key]
 	return fn, ok
+}
+
+// Keys 返回已注册处理器键（排序后），供管理端下拉选择。
+func (r *Registry) Keys() []string {
+	out := make([]string, 0, len(r.handlers))
+	for k := range r.handlers {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Has 判断处理器是否在白名单内。
+func (r *Registry) Has(key string) bool {
+	_, ok := r.handlers[key]
+	return ok
 }
 
 // Store 任务持久化。
@@ -168,6 +212,151 @@ func (s *Store) UpdateCron(ctx context.Context, jobKey, cronExpr string) (*Job, 
 		return nil, fmt.Errorf("更新 Cron 失败: %w", err)
 	}
 	return s.GetByKey(ctx, jobKey)
+}
+
+// Create 写入新任务定义；调用方须先校验 handler 白名单。
+func (s *Store) Create(ctx context.Context, in CreateInput) (*Job, error) {
+	jobKey := strings.TrimSpace(in.JobKey)
+	name := strings.TrimSpace(in.Name)
+	cronExpr := strings.TrimSpace(in.CronExpr)
+	handlerKey := strings.TrimSpace(in.HandlerKey)
+	desc := strings.TrimSpace(in.Description)
+	moduleCode := strings.TrimSpace(in.ModuleCode)
+	if moduleCode == "" {
+		moduleCode = "system.scheduler"
+	}
+	if !keyPattern.MatchString(jobKey) || !keyPattern.MatchString(handlerKey) {
+		return nil, ErrInvalidArgument
+	}
+	if len(name) < 1 || len(name) > 128 || len(desc) > 500 || len(moduleCode) > 64 {
+		return nil, ErrInvalidArgument
+	}
+	if _, err := ParseCron(cronExpr); err != nil {
+		return nil, ErrInvalidArgument
+	}
+	timeout := in.TimeoutSeconds
+	if timeout == 0 {
+		timeout = 60
+	}
+	if timeout < 1 || timeout > 86400 || in.MaxRetries < 0 || in.MaxRetries > 20 {
+		return nil, ErrInvalidArgument
+	}
+	// 新建默认停用，避免误配立刻全站生效；调用方显式传 enabled 时可覆盖。
+	enabled := false
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	id := uuid.NewString()
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO scheduler_jobs
+  (id, module_code, job_key, name, cron_expr, handler_key, enabled, timeout_seconds, max_retries, description)
+VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		id, moduleCode, jobKey, name, cronExpr, handlerKey, enabled, timeout, in.MaxRetries, desc)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, ErrConflict
+		}
+		return nil, fmt.Errorf("创建定时任务失败: %w", err)
+	}
+	return s.GetByKey(ctx, jobKey)
+}
+
+// UpdateJob 按字段更新任务；handler 变更时由调用方先校验白名单。
+func (s *Store) UpdateJob(ctx context.Context, jobKey string, in UpdateInput) (*Job, error) {
+	job, err := s.GetByKey(ctx, jobKey)
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if len(name) < 1 || len(name) > 128 {
+			return nil, ErrInvalidArgument
+		}
+		job.Name = name
+		changed = true
+	}
+	if in.CronExpr != nil {
+		cronExpr := strings.TrimSpace(*in.CronExpr)
+		if _, err := ParseCron(cronExpr); err != nil {
+			return nil, ErrInvalidArgument
+		}
+		job.CronExpr = cronExpr
+		changed = true
+	}
+	if in.HandlerKey != nil {
+		handlerKey := strings.TrimSpace(*in.HandlerKey)
+		if !keyPattern.MatchString(handlerKey) {
+			return nil, ErrInvalidArgument
+		}
+		job.HandlerKey = handlerKey
+		changed = true
+	}
+	if in.Enabled != nil {
+		job.Enabled = *in.Enabled
+		changed = true
+	}
+	if in.TimeoutSeconds != nil {
+		if *in.TimeoutSeconds < 1 || *in.TimeoutSeconds > 86400 {
+			return nil, ErrInvalidArgument
+		}
+		job.TimeoutSeconds = *in.TimeoutSeconds
+		changed = true
+	}
+	if in.MaxRetries != nil {
+		if *in.MaxRetries < 0 || *in.MaxRetries > 20 {
+			return nil, ErrInvalidArgument
+		}
+		job.MaxRetries = *in.MaxRetries
+		changed = true
+	}
+	if in.Description != nil {
+		desc := strings.TrimSpace(*in.Description)
+		if len(desc) > 500 {
+			return nil, ErrInvalidArgument
+		}
+		job.Description = desc
+		changed = true
+	}
+	if !changed {
+		return nil, ErrInvalidArgument
+	}
+	_, err = s.db.ExecContext(ctx, `
+UPDATE scheduler_jobs
+SET name = $2, cron_expr = $3, handler_key = $4, enabled = $5,
+    timeout_seconds = $6, max_retries = $7, description = $8, updated_at = now()
+WHERE job_key = $1`,
+		jobKey, job.Name, job.CronExpr, job.HandlerKey, job.Enabled,
+		job.TimeoutSeconds, job.MaxRetries, job.Description)
+	if err != nil {
+		return nil, fmt.Errorf("更新定时任务失败: %w", err)
+	}
+	return s.GetByKey(ctx, jobKey)
+}
+
+// IsProtectedJobKey 判定系统内置任务（禁止删除，仅可停用）。
+func IsProtectedJobKey(jobKey string) bool {
+	return strings.HasPrefix(strings.TrimSpace(jobKey), "system.")
+}
+
+// Delete 删除任务定义（执行记录级联删除）；system.* 内置任务拒绝删除。
+func (s *Store) Delete(ctx context.Context, jobKey string) error {
+	if !keyPattern.MatchString(jobKey) {
+		return ErrInvalidArgument
+	}
+	if IsProtectedJobKey(jobKey) {
+		return ErrProtectedJob
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM scheduler_jobs WHERE job_key = $1`, jobKey)
+	if err != nil {
+		return fmt.Errorf("删除定时任务失败: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ListRuns 返回最近执行记录。

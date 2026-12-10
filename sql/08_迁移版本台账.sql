@@ -34,7 +34,8 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0027_user_lifecycle', '2a9101b7e3a08592aca626c3c451efc1f09f134160d1ccfeedea08357c4b5a99'),
     ('0028_userlife_unfreeze_job', '404905b8cb05e4d6ab324ecb60ce55deb9d72798ce10ab25d0c75720e06cc9fd'),
     ('0029_permission_code_view_and_module_contrib', '67c298caa13ae588c6a5070b19b170f27e8cf29dd0c785e5bb6324e311a5b2aa'),
-    ('0030_openapi_key_owner', 'e5b7d6901947e57ec9fed5420ed955e0be4ea13e833ea6e6fdd40bd74e07a06a')
+    ('0030_openapi_key_owner', 'e5b7d6901947e57ec9fed5420ed955e0be4ea13e833ea6e6fdd40bd74e07a06a'),
+    ('0031_scheduler_job_delete_permission', 'b95163afd22f75b299cd76ba288e7c33256824aa1a9fb048fb2af8016d2a88a3')
 ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

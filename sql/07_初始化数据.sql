@@ -146,6 +146,7 @@ VALUES
     ('/api/v1/scheduler/jobs',  'GET',  'system', '定时任务查看', '查看定时任务定义与执行记录', false, 720, 'system:scheduler:list'),
     ('/api/v1/scheduler/jobs',  'POST', 'system', '定时任务变更', '创建、启停或触发定时任务', true, 730, 'system:scheduler:manage'),
     ('/api/v1/scheduler/jobs',  'PUT',  'system', '定时任务更新', '更新定时任务定义', true, 740, 'system:scheduler:update'),
+    ('/api/v1/scheduler/jobs',  'DELETE', 'system', '定时任务删除', '删除定时任务定义（执行记录级联删除）', true, 745, 'system:scheduler:delete'),
     ('/api/v1/open-api/endpoints', 'GET',  'platform', '开放 API 查看', '查看临时/开放 API 定义', false, 800, 'system:openapi:list'),
     ('/api/v1/open-api/endpoints', 'POST', 'platform', '开放 API 创建', '创建开放 API 定义', true, 810, 'system:openapi:create'),
     ('/api/v1/open-api/endpoints', 'PUT',  'platform', '开放 API 更新', '更新或启停开放 API', true, 820, 'system:openapi:update'),
@@ -417,7 +418,18 @@ WHERE NOT EXISTS (
 )
 ON CONFLICT DO NOTHING;
 
--- [13/14] 用户生命周期：admin 全量（0027）
+-- [13/15] 定时任务删除权限（0031）
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, '/api/v1/scheduler/jobs', 'DELETE'
+FROM tenants t
+WHERE NOT EXISTS (
+    SELECT 1 FROM casbin_rule c
+    WHERE c.ptype = 'p' AND c.v0 = 'admin' AND c.v1 = t.id::text
+      AND c.v2 = '/api/v1/scheduler/jobs' AND c.v3 = 'DELETE'
+)
+ON CONFLICT DO NOTHING;
+
+-- [14/15] 用户生命周期：admin 全量（0027）
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
 SELECT 'p', 'admin', t.id::text, v.obj, v.act
 FROM tenants t
@@ -438,7 +450,7 @@ WHERE EXISTS (
 )
 ON CONFLICT DO NOTHING;
 
--- [14/14] 用户生命周期：manager 中风险操作（0027）
+-- [15/15] 用户生命周期：manager 中风险操作（0027）
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
 SELECT 'p', 'manager', t.id::text, v.obj, v.act
 FROM tenants t

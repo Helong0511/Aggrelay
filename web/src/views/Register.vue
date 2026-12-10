@@ -53,7 +53,7 @@
 
         <div class="login-links">
           <span class="muted">{{ $t('已有账号？') }}</span>
-          <el-link type="primary" :underline="false" @click="$router.replace('/login')">{{ $t('返回登录') }}</el-link>
+          <el-link type="primary" underline="never" @click="$router.replace('/login')">{{ $t('返回登录') }}</el-link>
         </div>
       </template>
     </div>

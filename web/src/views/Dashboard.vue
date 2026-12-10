@@ -55,20 +55,16 @@
           <div class="card-title">{{ $t('🩺 服务健康') }}</div>
           <div style="margin-top:12px">
             <div class="health-row">
-              <span>POSTgreSQL</span>
-              <span class="mono"><span class="dot pg"></span>{{ health.postgres }}</span>
-            </div>
-            <div class="health-row">
-              <span>REDIS</span>
-              <span class="mono"><span class="dot redis"></span>{{ health.redis }}</span>
+              <span>API</span>
+              <span class="mono"><span class="dot" :class="health.api === 'ok' ? 'pg' : 'down'"></span>{{ health.api }}</span>
             </div>
             <div class="health-row">
               <span>API LATENCY</span>
               <span class="mono">{{ health.latency }}ms</span>
             </div>
             <div class="health-row">
-              <span>UPTIME</span>
-              <span class="mono">{{ health.uptime }}</span>
+              <span>DB / CACHE</span>
+              <span class="mono">{{ health.deps }}</span>
             </div>
           </div>
         </div>
@@ -78,7 +74,7 @@
         <div class="card">
           <div class="card-head">
             <span class="card-title">{{ $t('📁 最近文件') }}</span>
-            <el-link type="primary" :underline="false" @click="$router.push('/files')">{{ $t('查看全部 →') }}</el-link>
+            <el-link type="primary" underline="never" @click="$router.push('/files')">{{ $t('查看全部 →') }}</el-link>
           </div>
           <el-table :data="recentFiles" size="small" stripe v-loading="loading">
             <el-table-column prop="file_name" :label="$t('文件名')" min-width="220">
@@ -116,7 +112,7 @@ const showExtensionStats = computed(() => canFiles.value || canTasks.value || ca
 const loading = ref(false)
 const stats = ref({ files: 0, tasks: 0, pending: 0, unread: 0 })
 const recentFiles = ref([])
-const health = ref({ postgres: 'ok', redis: 'ok', latency: 0, uptime: '—' })
+const health = ref({ api: '—', latency: 0, deps: '内网可见' })
 
 async function load() {
   loading.value = true
@@ -158,23 +154,15 @@ async function load() {
       recentFiles.value = []
     }
 
-    // 就绪检查：/readyz 返回 {status, checks:[{name,status,latencyMs}]}，无 uptime 概念。
+    // 公网 Nginx 故意对 /readyz 返回 404（避免暴露依赖明细）；控制台改用 /healthz 测存活与延迟。
     health.value.latency = Date.now() - start
     try {
-      const rd = await api.get('/readyz')
-      const byName = {}
-      for (const c of rd?.checks || []) byName[c.name] = c
-      const pick = (...names) => {
-        for (const n of names) if (byName[n]) return byName[n].status
-        return 'unknown'
-      }
-      const state = (s) => (s === 'ok' ? 'ok' : s === 'degraded' ? 'warn' : 'down')
-      health.value.postgres = state(pick('postgres', 'database', 'db'))
-      health.value.redis = state(pick('redis', 'cache'))
+      const hz = await api.get('/healthz')
+      health.value.api = hz?.status === 'ok' ? 'ok' : 'down'
     } catch {
-      health.value.postgres = 'unknown'
-      health.value.redis = 'unknown'
+      health.value.api = 'down'
     }
+    health.value.deps = '内网可见'
   } finally { loading.value = false }
 }
 
@@ -222,4 +210,5 @@ export default { components: { Refresh, FolderOpened, List, Clock, Bell } }
 .dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:6px }
 .dot.pg { background: var(--success) }
 .dot.redis { background: var(--warning) }
+.dot.down { background: var(--danger, #dc2626) }
 </style>

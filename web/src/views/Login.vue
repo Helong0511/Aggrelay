@@ -83,7 +83,7 @@
 
       <div class="login-links">
         <span class="muted">{{ t('noAccount') }}</span>
-        <el-link type="primary" :underline="false" @click="$router.push('/register')">{{ t('registerLink') }}</el-link>
+        <el-link type="primary" underline="never" @click="$router.push('/register')">{{ t('registerLink') }}</el-link>
       </div>
 
       <div class="login-tip">{{ t('registerTip') }}</div>
