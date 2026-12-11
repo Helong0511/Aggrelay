@@ -9,6 +9,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 
 	"aggrelay/internal/metrics"
+	"aggrelay/internal/resload"
 )
 
 // Consumer 消费一条 Outbox 事件。Worker 保证至少投递一次，因此 Process 必须幂等；
@@ -147,7 +148,14 @@ func (w *Worker) Run(ctx context.Context) {
 
 // tick 领取并投递一批事件。
 func (w *Worker) tick(ctx context.Context) {
-	events, err := w.store.ClaimBatch(ctx, w.batchSize, w.lease)
+	batch := w.batchSize
+	if n := resload.BackgroundBatch(); n > 0 {
+		batch = n
+	}
+	if batch > 32 {
+		batch = 32
+	}
+	events, err := w.store.ClaimBatch(ctx, batch, w.lease)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			logx.Errorf("领取事件失败: %v", err)

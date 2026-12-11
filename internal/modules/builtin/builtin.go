@@ -9,6 +9,7 @@ package builtin
 import (
 	"fmt"
 
+	"aggrelay/internal/modules/telegram"
 	"aggrelay/internal/platform/module"
 	"aggrelay/internal/profile"
 )
@@ -29,6 +30,7 @@ const (
 	CodeEventCenter   = "event.center"
 	CodeWebhookCenter = "webhook.center"
 	CodeNotifyCenter  = "notify.center"
+	CodeTelegram      = "notify.telegram"
 )
 
 // Catalog 返回母版内置模块的完整元数据（含未启用项）。
@@ -48,6 +50,7 @@ func Catalog() []module.Meta {
 		{Code: CodeEventCenter, Name: "事件中心", Version: "1.0.0", FeatureKey: "events", Dependencies: []string{CodeUserCore}, Description: "Outbox 事件"},
 		{Code: CodeWebhookCenter, Name: "Webhook", Version: "1.0.0", FeatureKey: "webhooks", Dependencies: []string{CodeEventCenter}, Description: "外部回调接入"},
 		{Code: CodeNotifyCenter, Name: "通知中心", Version: "1.0.0", FeatureKey: "notifications", Dependencies: []string{CodeEventCenter}, Description: "站内通知"},
+		{Code: CodeTelegram, Name: "Telegram 通知", Version: "1.0.0", Dependencies: []string{CodeUserCore}, Description: "操作通知推送到 Telegram"},
 	}
 }
 
@@ -58,6 +61,7 @@ func NewRegistry() (*module.Registry, error) {
 		CodeSystemConfig: systemConfigModule(),
 		CodeScheduler:    systemSchedulerModule(),
 		CodeOpenAPI:      systemOpenAPIModule(),
+		CodeTelegram:     telegram.Module(),
 	}
 	for _, meta := range Catalog() {
 		if m, ok := special[meta.Code]; ok {
@@ -75,7 +79,7 @@ func NewRegistry() (*module.Registry, error) {
 
 // EnabledCodes 按功能开关推导运行时启用模块（核心模块始终启用）。
 func EnabledCodes(features profile.Features) []string {
-	enabled := []string{CodeUserCore, CodeTenantCore, CodeAuthzCore, CodeAuditCore, CodeSystemConfig, CodeScheduler, CodeOpenAPI}
+	enabled := []string{CodeUserCore, CodeTenantCore, CodeAuthzCore, CodeAuditCore, CodeSystemConfig, CodeScheduler, CodeOpenAPI, CodeTelegram}
 	add := func(on bool, code string) {
 		if on {
 			enabled = append(enabled, code)

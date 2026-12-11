@@ -91,7 +91,7 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	ticket, err := h.tickets.Parse(strings.TrimSpace(req.ChallengeToken))
 	if err != nil {
-		h.record(r, "", "", audit.ResultFailure, "invalid_challenge_ticket")
+		h.recordDetail(r, "", "", "", audit.ResultFailure, "invalid_challenge_ticket", "二次验证票据无效或已过期")
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "挑战票据无效或已过期")
 		return
 	}
@@ -105,7 +105,7 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := h.store.VerifyLoginMFA(r.Context(), ticket.TenantID, ticket.UserID,
 		ticket.JTI, req.Code, req.RecoveryCode, h.now()); err != nil {
-		h.record(r, ticket.TenantID, ticket.UserID, audit.ResultFailure, "invalid_mfa_code")
+		h.recordDetail(r, ticket.TenantID, ticket.UserID, ticket.Username, audit.ResultFailure, "invalid_mfa_code", mfaFailureDetail(ticket.Username, "验证码或恢复码错误"))
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "验证码无效或挑战票据已被使用")
 		return
 	}
@@ -118,7 +118,7 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if errors.Is(err, user.ErrNotFound) || current == nil || !current.Active() {
-			h.record(r, ticket.TenantID, ticket.UserID, audit.ResultFailure, "user_unavailable")
+			h.recordDetail(r, ticket.TenantID, ticket.UserID, ticket.Username, audit.ResultFailure, "user_unavailable", mfaFailureDetail(ticket.Username, "二次验证时账户不可用"))
 			writeError(w, http.StatusUnauthorized, "invalid_credentials", "验证码无效或挑战票据已被使用")
 			return
 		}
@@ -130,7 +130,7 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
 		return
 	}
-	h.record(r, ticket.TenantID, ticket.UserID, audit.ResultSuccess, "mfa_verified")
+	h.recordDetail(r, ticket.TenantID, ticket.UserID, ticket.Username, audit.ResultSuccess, "mfa_verified", mfaFailureDetail(ticket.Username, "二次验证通过"))
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	writeJSON(w, http.StatusOK, loginResponse{
 		Token:     token,
@@ -155,6 +155,18 @@ func (h *MFAChallengeHandler) issueToken(ticket *userx.ChallengeTicket, security
 }
 
 func (h *MFAChallengeHandler) record(r *http.Request, tenantID, userID, result, reason string) {
+	h.recordDetail(r, tenantID, userID, "", result, reason, "")
+}
+
+func mfaFailureDetail(username, text string) string {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return text
+	}
+	return "用户 " + username + " " + text
+}
+
+func (h *MFAChallengeHandler) recordDetail(r *http.Request, tenantID, userID, username, result, reason, detail string) {
 	if h.audit == nil {
 		return
 	}
@@ -163,10 +175,12 @@ func (h *MFAChallengeHandler) record(r *http.Request, tenantID, userID, result, 
 	event := audit.Event{
 		TenantID:  tenantID,
 		UserID:    userID,
+		Username:  strings.TrimSpace(username),
 		Action:    audit.ActionLogin,
 		Resource:  audit.ResourceSession,
 		Result:    result,
 		Reason:    reason,
+		Detail:    detail,
 		ClientIP:  clientIP(r),
 		UserAgent: r.UserAgent(),
 		RequestID: httpx.RequestIDFromContext(r.Context()),

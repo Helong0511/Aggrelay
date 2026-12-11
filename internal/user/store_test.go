@@ -155,6 +155,9 @@ func validNewUser() *User {
 func TestCreateInsertsUser(t *testing.T) {
 	store, mock := newMockStore(t)
 	u := validNewUser()
+	mock.ExpectQuery(`SELECT EXISTS`).
+		WithArgs(u.TenantID, u.Username, "").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(normalizedCreateQuery()).
 		WithArgs(u.ID, u.TenantID, u.Username, u.PasswordHash, u.Status).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -256,6 +259,9 @@ func TestCheckRejectsOldEpochAndAllowsCurrent(t *testing.T) {
 
 func TestCreateMapsUniqueViolationToConflict(t *testing.T) {
 	store, mock := newMockStore(t)
+	mock.ExpectQuery(`SELECT EXISTS`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(normalizedCreateQuery()).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(&pgconn.PgError{Code: "23505"})
@@ -267,6 +273,9 @@ func TestCreateMapsUniqueViolationToConflict(t *testing.T) {
 
 func TestCreateReturnsDatabaseError(t *testing.T) {
 	store, mock := newMockStore(t)
+	mock.ExpectQuery(`SELECT EXISTS`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(normalizedCreateQuery()).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(errors.New("connection reset"))
@@ -274,6 +283,20 @@ func TestCreateReturnsDatabaseError(t *testing.T) {
 	err := store.Create(context.Background(), validNewUser())
 	if err == nil || errors.Is(err, ErrConflict) {
 		t.Fatalf("数据库错误应原样上抛，实际 %v", err)
+	}
+}
+
+func TestCreateRejectsClosedUsername(t *testing.T) {
+	store, mock := newMockStore(t)
+	u := validNewUser()
+	mock.ExpectQuery(`SELECT EXISTS`).
+		WithArgs(u.TenantID, u.Username, "").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	if err := store.Create(context.Background(), u); !errors.Is(err, ErrClosedIdentity) {
+		t.Fatalf("已注销用户名应拒绝再次创建，实际 %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL 期望未满足: %v", err)
 	}
 }
 

@@ -29,6 +29,7 @@ const exists = async (relative) => {
 const [
   totpGo, storeGo, totpTest, storeTest, extHandlerGo, challengeGo, loginGo,
   appGo, bootstrapGo, sql0016, sql0017, sql0018, sql0019, sql0014, sql0023, sql0024,
+  sql0026, sql0027, sql0031, sql0032, sql0033, sql0034, sql0035,
   extVue, usersVue, loginVue, authStore, catalogJs, workflow, makefile,
   gatesDoc, docIndex, readme, spec, openapiGate, adminRbacGate
 ] = await Promise.all([
@@ -48,6 +49,13 @@ const [
   read("deploy/migrations/0014_role_policies.sql"),
   read("deploy/migrations/0023_platform_module_catalog.sql"),
   read("deploy/migrations/0024_role_model_super_admin.sql"),
+  read("deploy/migrations/0026_v2_core_settings_scheduler_api.sql"),
+  read("deploy/migrations/0027_user_lifecycle.sql"),
+  read("deploy/migrations/0031_scheduler_job_delete_permission.sql"),
+  read("deploy/migrations/0032_resource_schedule.sql"),
+  read("deploy/migrations/0033_task_approve_permission.sql"),
+  read("deploy/migrations/0034_telegram_notify.sql"),
+  read("deploy/migrations/0035_login_lock_admin.sql"),
   read("web/src/components/UserExtensionSettings.vue"),
   read("web/src/views/Users.vue"),
   read("web/src/views/Login.vue"),
@@ -80,7 +88,7 @@ function frontendPermissionSet() {
 
 function catalogSQLSet() {
   const result = new Set();
-  for (const source of [sql0016, sql0018, sql0023, sql0024]) {
+  for (const source of [sql0016, sql0018, sql0023, sql0024, sql0026, sql0027, sql0031, sql0032, sql0033, sql0034, sql0035]) {
     for (const block of source.matchAll(/INSERT INTO permission_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/g)) {
       for (const m of block[1].matchAll(/\(\s*'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'/g)) {
         result.add(`${m[1]}|${m[2]}`);
@@ -92,7 +100,7 @@ function catalogSQLSet() {
 
 function baselinePolicySet() {
   const result = new Set();
-  for (const source of [sql0014, sql0017, sql0019, sql0023, sql0024]) {
+  for (const source of [sql0014, sql0017, sql0019, sql0023, sql0024, sql0026, sql0027, sql0031, sql0032, sql0033, sql0034, sql0035]) {
     for (const m of source.matchAll(/\(\s*'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'\s*\)/g)) {
       result.add(`${m[1]}|${m[2]}`);
     }

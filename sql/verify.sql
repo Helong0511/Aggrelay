@@ -22,11 +22,12 @@ DECLARE
     v_tables TEXT[] := ARRAY[
     'api_endpoint_keys', 'api_endpoint_request_logs', 'api_endpoints',
     'audit_logs', 'casbin_policy_version', 'casbin_rule', 'external_identity_providers', 'files',
-    'idempotency_keys', 'notifications', 'permission_catalog', 'platform_module_dependencies',
+    'idempotency_keys', 'login_ip_locks', 'notifications', 'permission_catalog', 'platform_module_dependencies',
     'platform_modules', 'platform_release_items', 'platform_releases', 'registration_requests',
-    'roles', 'scheduler_job_runs', 'scheduler_jobs', 'schema_migrations', 'security_events',
+    'resource_schedule_logs', 'roles', 'scheduler_job_runs', 'scheduler_jobs', 'schema_migrations', 'security_events',
     'sys_event_inbox', 'sys_event_outbox', 'sys_webhook_inbox', 'system_settings',
-    'task_receipts', 'tasks', 'tenants', 'upload_parts', 'upload_sessions',
+    'task_receipts', 'tasks', 'telegram_delivery_logs', 'telegram_notify_rules', 'telegram_settings',
+    'tenants', 'upload_parts', 'upload_sessions',
     'user_external_identities', 'user_mfa', 'user_mfa_challenge_jtis', 'user_status_logs', 'users'
     ];
     v_indexes TEXT[] := ARRAY[
@@ -34,13 +35,15 @@ DECLARE
     'api_endpoint_request_logs_endpoint_time_idx', 'api_endpoints_tenant_enabled_idx',
     'audit_logs_tenant_action_time_idx', 'audit_logs_tenant_actor_time_idx', 'audit_logs_tenant_target_time_idx', 'audit_logs_tenant_time_idx',
     'casbin_rule_g_tenant_user_idx', 'casbin_rule_p_tenant_subject_idx', 'casbin_rule_unique_idx', 'files_deleted_at_idx',
-    'files_tenant_created_idx', 'idempotency_keys_expires_idx', 'idempotency_keys_unique_idx', 'notifications_created_idx',
+    'files_tenant_created_idx', 'idempotency_keys_expires_idx', 'idempotency_keys_unique_idx', 'login_ip_locks_tenant_until_idx', 'notifications_created_idx',
     'notifications_tenant_user_created_idx', 'notifications_tenant_user_status_created_idx', 'permission_catalog_code_uniq', 'permission_catalog_module_order_idx', 'registration_pending_uniq',
+    'resource_schedule_logs_created_idx',
     'registration_tenant_status_time_idx', 'roles_tenant_default_uniq', 'roles_tenant_name_uniq', 'roles_tenant_order_idx',
     'scheduler_job_runs_job_started_idx', 'scheduler_jobs_enabled_idx',
     'security_events_created_idx', 'security_events_type_time_idx', 'sys_event_inbox_tenant_received_idx', 'sys_event_outbox_claim_idx',
     'sys_event_outbox_status_created_idx', 'sys_event_outbox_tenant_created_idx', 'sys_event_outbox_tenant_status_created_idx', 'sys_webhook_inbox_tenant_received_idx',
     'system_settings_tenant_idx',
+    'telegram_delivery_logs_tenant_created_idx', 'telegram_notify_rules_tenant_idx',
     'task_receipts_tenant_task_created_idx', 'tasks_tenant_created_idx', 'tasks_tenant_status_created_idx', 'tenants_slug_uniq',
     'platform_modules_feature_key_idx', 'platform_release_items_module_idx',
     'upload_sessions_expires_idx', 'upload_sessions_owner_idx', 'user_external_tenant_provider_time_idx', 'user_external_tenant_provider_uid_uniq',
@@ -126,8 +129,8 @@ BEGIN
        < 7 * v_tenants THEN
         RAISE EXCEPTION '七角色未齐备（超级管理员/管理员/财务/营运/操作员/代理/客户）';
     END IF;
-    IF v_catalog <> 62 THEN
-        RAISE EXCEPTION '功能点清单应为 62 条，实际 % 条', v_catalog;
+    IF v_catalog <> 70 THEN
+        RAISE EXCEPTION '功能点清单应为 70 条，实际 % 条', v_catalog;
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM permission_catalog WHERE object = '/api/v1/user-security' AND action = 'GET'
@@ -137,8 +140,8 @@ BEGIN
     IF v_providers <> 6 THEN
         RAISE EXCEPTION '第三方平台目录应为 6 条，实际 % 条', v_providers;
     END IF;
-    IF v_ledger <> 26 THEN
-        RAISE EXCEPTION '迁移版本台账应为 26 条，实际 % 条', v_ledger;
+    IF v_ledger <> 35 THEN
+        RAISE EXCEPTION '迁移版本台账应为 35 条，实际 % 条', v_ledger;
     END IF;
     IF v_users <> 0 THEN
         RAISE EXCEPTION '基线不得内置任何用户账号，实际 % 个；请用 aggrelay-bootstrap 创建', v_users;

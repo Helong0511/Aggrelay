@@ -22,6 +22,10 @@
         <div class="detail-row"><span>{{ $t('冻结原因') }}</span><span>{{ account.status_reason || '—' }}</span></div>
         <div class="detail-row"><span>{{ $t('冻结期限') }}</span><span>{{ fmt(account.status_until) || '—' }}</span></div>
         <div class="detail-row"><span>{{ $t('临时登录锁定至') }}</span><span>{{ fmt(account.locked_until) || '—' }}</span></div>
+        <div v-if="canUnlockLogin && loginLocked" class="detail-row">
+          <span>{{ $t('临时锁定') }}</span>
+          <el-button size="small" type="primary" :loading="unlocking" @click="unlockLogin">{{ $t('解除锁定') }}</el-button>
+        </div>
         <div class="detail-row"><span>{{ $t('最近变更时间') }}</span><span>{{ fmt(account.status_changed_at) || '—' }}</span></div>
         <div class="detail-row"><span>{{ $t('内部备注') }}</span><span>{{ account.status_remark || '—' }}</span></div>
       </div>
@@ -138,16 +142,22 @@
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { t } from '../i18n'
 import api from '../utils/request'
 import notify from '../utils/notify'
 import { formatDateTime } from '../utils/datetime'
 
 const props = defineProps({
-  userId: { type: String, required: true }
+  userId: { type: String, required: true },
+  canUnlockLogin: { type: Boolean, default: false }
 })
-const emit = defineEmits(['changed'])
+const emit = defineEmits(['changed', 'unlocked'])
+const unlocking = ref(false)
+const loginLocked = computed(() => {
+  const until = account.value?.locked_until
+  return !!until && new Date(until).getTime() > Date.now()
+})
 
 const account = ref(null)
 const loading = ref(false)
@@ -198,6 +208,23 @@ async function reload() {
     loadError.value = err?.classified?.message || err?.message || t('操作失败')
   } finally {
     loading.value = false
+  }
+}
+
+async function unlockLogin() {
+  const ok = await notify.confirm(t('确认解除该账户的临时登录锁定？'), t('操作确认'))
+  if (!ok) return
+  unlocking.value = true
+  try {
+    await api.post(`/api/v1/users/${props.userId}/login-unlock`, {})
+    notify.success(t('已解除临时登录锁定'))
+    await reload()
+    emit('unlocked')
+    emit('changed', account.value)
+  } catch {
+    // request.js 已统一提示
+  } finally {
+    unlocking.value = false
   }
 }
 

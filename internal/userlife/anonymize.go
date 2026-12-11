@@ -7,7 +7,7 @@ import (
 
 // WithAnonymizeOnClose 开启确认注销时的联系信息匿名化（默认关闭）。
 // 开启后会在同一事务内清空展示名/邮箱/电话/备注/扩展属性/外部编号，
-// 并将显示名改为 closed_<用户短 id>；不改 username（软删后同名可重建）。
+// 并将显示名改为 closed_<用户短 id>；不改 username，已注销用户名不能再次注册。
 // 密码哈希替换为不可登录占位，避免旧口令被撞库复用。
 func WithAnonymizeOnClose(enabled bool) Option {
 	return func(s *PostgresStore) { s.anonymizeOnClose = enabled }

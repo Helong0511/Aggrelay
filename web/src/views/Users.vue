@@ -50,6 +50,43 @@
           <p class="hint">{{ $t('状态由服务端过滤；角色筛选仅作用于当前页。') }}</p>
           <p class="hint">{{ $t('平台用户、代理、客户、下游统一在此管理；主体类型筛选仅作用于当前页。') }}</p>
 
+          <div v-if="isSuperAdmin" class="login-lock-panel">
+            <div class="detail-title">{{ $t('临时登录锁定') }}</div>
+            <p class="hint">{{ $t('超级管理员可以查看因登录失败被暂时锁定的账户，并立即解除锁定。') }}</p>
+            <p class="hint">
+              {{ $t('临时锁定的来源 IP 在「登录与注册」的登录锁定页查看和解除。') }}
+              <el-button link type="primary" @click="$router.push('/access?tab=locks')">{{ $t('打开登录锁定') }}</el-button>
+            </p>
+            <div v-if="loginLockError" class="small">{{ $t('加载失败') }}：{{ loginLockError }}</div>
+            <div v-else-if="!loginLocks.length" class="small muted">{{ $t('当前没有临时锁定的账户') }}</div>
+            <el-table v-if="!loginLockError && loginLocks.length" :data="loginLocks" stripe size="small" style="margin-top: 8px">
+              <el-table-column prop="username" :label="$t('用户名')" min-width="140" />
+              <el-table-column prop="failed_login_attempts" :label="$t('登录失败次数')" width="120" />
+              <el-table-column :label="$t('临时登录锁定至')" min-width="180">
+                <template #default="{ row }">{{ fmt(row.locked_until) }}</template>
+              </el-table-column>
+              <el-table-column :label="$t('操作')" width="120">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" :loading="unlockingId === row.id" @click="unlockLogin(row)">{{ $t('解除锁定') }}</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="detail-title" style="margin-top: 12px">{{ $t('临时锁定的来源 IP') }}</div>
+            <div v-if="!loginLockError && !loginLockIPs.length" class="small muted">{{ $t('当前没有临时锁定的来源 IP') }}</div>
+            <el-table v-if="!loginLockError && loginLockIPs.length" :data="loginLockIPs" stripe size="small" style="margin-top: 8px">
+              <el-table-column prop="ip" :label="$t('来源 IP')" min-width="140" />
+              <el-table-column prop="failed_login_attempts" :label="$t('登录失败次数')" width="120" />
+              <el-table-column :label="$t('临时登录锁定至')" min-width="180">
+                <template #default="{ row }">{{ fmt(row.locked_until) }}</template>
+              </el-table-column>
+              <el-table-column :label="$t('操作')" width="120">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" :loading="unlockingId === row.ip" @click="unlockLoginIP(row)">{{ $t('解除锁定') }}</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+
           <div v-if="bulkResult" class="bulk-result">
             <span>{{ $t('批量操作结果：成功 {p0} 人，失败 {p1} 人', { p0: bulkResult.ok, p1: bulkResult.fail }) }}</span>
             <span v-if="bulkResult.failures.length" class="small">：{{ bulkResult.failures.join(', ') }}</span>
@@ -109,9 +146,10 @@
                   <span v-else class="muted small">{{ $t('未分配') }}</span>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('状态')" width="100">
+              <el-table-column :label="$t('状态')" width="140">
                 <template #default="{ row }">
                   <el-tag size="small" :type="statusTagType(row.status)" effect="light">{{ statusLabel(row.status) }}</el-tag>
+                  <el-tag v-if="row.login_locked" size="small" type="warning" effect="light" class="me-tag">{{ $t('临时锁定') }}</el-tag>
                 </template>
               </el-table-column>
               <el-table-column :label="$t('创建时间')" width="180">
@@ -146,6 +184,7 @@
       <el-tab-pane :label="$t('注册审核')" name="registrations">
         <div class="card">
           <div class="filter-row">
+            <el-input v-model="regQuery" :placeholder="$t('搜索申请用户名')" clearable style="width: 200px" @clear="reloadRegs" @keyup.enter="reloadRegs" />
             <el-select v-model="regStatus" style="width: 150px" @change="reloadRegs">
               <el-option :label="$t('待审核')" value="pending" />
               <el-option :label="$t('已通过')" value="approved" />
@@ -153,11 +192,14 @@
               <el-option :label="$t('全部')" value="" />
             </el-select>
             <el-button @click="reloadRegs"><el-icon><Search /></el-icon>{{ $t('查询') }}</el-button>
+            <el-button link type="primary" @click="$router.push('/access?tab=registrations')">{{ $t('在登录与注册中处理') }}</el-button>
             <span class="small muted filter-count">{{ $t('本页') }} {{ registrations.length }} {{ $t('条') }}</span>
           </div>
           <el-table v-loading="loading" :data="registrations" stripe style="margin-top: 12px">
             <el-table-column prop="username" :label="$t('申请用户名')" min-width="140" />
-            <el-table-column prop="email" :label="$t('邮箱')" min-width="200" show-overflow-tooltip />
+            <el-table-column prop="email" :label="$t('邮箱')" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="submitted_ip" :label="$t('来源 IP')" min-width="130" />
+            <el-table-column prop="review_note" :label="$t('审批备注')" min-width="140" show-overflow-tooltip />
             <el-table-column :label="$t('状态')" width="100">
               <template #default="{ row }">
                 <el-tag size="small" :type="regTagType(row.status)" effect="light">{{ regLabel(row.status) }}</el-tag>
@@ -175,8 +217,8 @@
             <el-table-column :label="$t('操作')" width="180" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.status === 'pending'">
-                  <el-button link type="success" size="small" @click="approve(row)">{{ $t('通过') }}</el-button>
-                  <el-button link type="danger" size="small" @click="openReject(row)">{{ $t('驳回') }}</el-button>
+                  <el-button v-if="canApproveReg" link type="success" size="small" @click="approve(row)">{{ $t('通过') }}</el-button>
+                  <el-button v-if="canApproveReg" link type="danger" size="small" @click="openReject(row)">{{ $t('驳回') }}</el-button>
                 </template>
                 <span v-else class="muted small">{{ $t('已处理') }}</span>
               </template>
@@ -264,6 +306,7 @@
           <div class="detail-row"><span>{{ $t('最后登录') }}</span><span>{{ fmt(detailUser.last_login_at) || '—' }}</span></div>
           <div class="detail-row"><span>{{ $t('密码修改时间') }}</span><span>{{ fmt(detailUser.password_changed_at) || '—' }}</span></div>
           <div class="detail-row"><span>{{ $t('登录失败次数') }}</span><span>{{ detailUser.failed_login_attempts ?? 0 }}</span></div>
+          <div v-if="detailLoginLocked" class="detail-row"><span>{{ $t('临时登录锁定至') }}</span><span>{{ fmt(detailLockedUntil) }}</span></div>
           <div class="detail-row"><span>{{ $t('租户 ID') }}</span><code>{{ auth.tenantId || '—' }}</code></div>
         </div>
 
@@ -309,7 +352,9 @@
           <UserLifecyclePanel
             v-if="detailUser"
             :user-id="detailUser.id"
+            :can-unlock-login="isSuperAdmin"
             @changed="onLifecycleChanged"
+            @unlocked="onLoginUnlocked"
           />
         </div>
 
@@ -362,6 +407,17 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const canManage = computed(() => auth.can('/api/v1/users', 'POST'))
+const isSuperAdmin = computed(() => (auth.roles || []).includes('admin'))
+const loginLocks = ref([])
+const loginLockIPs = ref([])
+const loginLockError = ref('')
+const unlockingId = ref('')
+const detailLockedUntil = ref('')
+const detailLoginLocked = computed(() => {
+  if (!detailLockedUntil.value) return false
+  return new Date(detailLockedUntil.value).getTime() > Date.now()
+})
+const canApproveReg = computed(() => auth.can('/api/v1/registrations', 'POST'))
 
 const activeTab = ref(route.query.tab === 'registrations' ? 'registrations' : 'users')
 const userQuery = ref(String(route.query.q || ''))
@@ -387,6 +443,7 @@ const bulkResult = ref(null)
 
 const registrations = ref([])
 const regStatus = ref('pending')
+const regQuery = ref('')
 const regNextCursor = ref('')
 const regPageCursors = ref([''])
 
@@ -466,7 +523,67 @@ function onLifecycleChanged(account) {
   if (!detailUser.value || !account) return
   detailUser.value = { ...detailUser.value, status: account.status }
   detailForm.status = account.status
+  detailLockedUntil.value = account.locked_until || ''
   reloadUsers()
+  loadLoginLocks()
+}
+function onLoginUnlocked() {
+  detailLockedUntil.value = ''
+  if (detailUser.value) detailUser.value = { ...detailUser.value, failed_login_attempts: 0 }
+  reloadUsers()
+  loadLoginLocks()
+}
+async function loadLoginLocks() {
+  if (!isSuperAdmin.value) {
+    loginLocks.value = []
+    loginLockIPs.value = []
+    return
+  }
+  loginLockError.value = ''
+  try {
+    const res = await api.get('/api/v1/users/login-locks')
+    loginLocks.value = res.items || []
+    loginLockIPs.value = res.ips || []
+  } catch (err) {
+    loginLocks.value = []
+    loginLockIPs.value = []
+    loginLockError.value = err?.classified?.message || err?.message || t('操作失败')
+  }
+}
+async function unlockLogin(row) {
+  const ok = await notify.confirm(
+    t('确认解除 {p0} 的临时登录锁定？', { p0: row.username }),
+    t('操作确认')
+  )
+  if (!ok) return
+  unlockingId.value = row.id
+  try {
+    await api.post(`/api/v1/users/${row.id}/login-unlock`, {})
+    notify.success(t('已解除临时登录锁定'))
+    await loadLoginLocks()
+    await reloadUsers()
+  } catch {
+    // request.js 已统一提示
+  } finally {
+    unlockingId.value = ''
+  }
+}
+async function unlockLoginIP(row) {
+  const ok = await notify.confirm(
+    t('确认解除来源 {p0} 的临时登录锁定？', { p0: row.ip }),
+    t('操作确认')
+  )
+  if (!ok) return
+  unlockingId.value = row.ip
+  try {
+    await api.post('/api/v1/users/login-ip-unlock', { ip: row.ip })
+    notify.success(t('已解除临时登录锁定'))
+    await loadLoginLocks()
+  } catch {
+    // request.js 已统一提示
+  } finally {
+    unlockingId.value = ''
+  }
 }
 function subjectLabel(value) {
   const found = subjectTypes.value.find((item) => item.name === value)
@@ -555,6 +672,7 @@ async function loadRegs(cursor) {
     const params = { limit: 20 }
     if (cursor) params.cursor = cursor
     if (regStatus.value) params.status = regStatus.value
+    if (regQuery.value.trim()) params.q = regQuery.value.trim()
     const res = await api.get('/api/v1/registrations', { params })
     registrations.value = res.items || []
     regNextCursor.value = res.next_cursor || ''
@@ -576,7 +694,7 @@ function goRegPrev() {
 }
 
 function loadCurrent() {
-  if (activeTab.value === 'users') { reloadUsers(); loadRoles(); loadRoleOptions() }
+  if (activeTab.value === 'users') { reloadUsers(); loadLoginLocks(); loadRoles(); loadRoleOptions() }
   else reloadRegs()
 }
 function onTabChange() { syncUrl(); loadCurrent() }
@@ -643,6 +761,7 @@ async function bulkAssign(remove) {
 
 async function openDetail(row) {
   detailUser.value = row
+  detailLockedUntil.value = row.locked_until || ''
   detailVisible.value = true
   detailLoading.value = true
   activityError.value = ''
@@ -813,7 +932,7 @@ async function submitReject() {
   } finally { rejecting.value = false }
 }
 
-onMounted(() => { reloadUsers(); loadRoles(); loadRoleOptions(); reloadRegs() })
+onMounted(() => { reloadUsers(); loadLoginLocks(); loadRoles(); loadRoleOptions(); reloadRegs() })
 </script>
 
 <style scoped>
@@ -823,6 +942,7 @@ onMounted(() => { reloadUsers(); loadRoles(); loadRoleOptions(); reloadRegs() })
 .filter-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .filter-count { margin-left: auto; }
 .hint { margin: 10px 0 2px; color: var(--fg-muted); font-size: 12px; }
+.login-lock-panel { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
 .bulk-bar, .bulk-result {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   margin-top: 12px; padding: 8px 10px; border: 1px solid var(--border);

@@ -102,6 +102,7 @@ import { Refresh, FolderOpened, List, Clock, Bell } from '@element-plus/icons-vu
 import api from '../utils/request'
 import { formatDateTime } from '../utils/datetime'
 import { useAuthStore } from '../stores/auth'
+import { t } from '../i18n'
 
 const auth = useAuthStore()
 const canFiles = computed(() => auth.can('/api/v1/files', 'GET'))
@@ -112,7 +113,7 @@ const showExtensionStats = computed(() => canFiles.value || canTasks.value || ca
 const loading = ref(false)
 const stats = ref({ files: 0, tasks: 0, pending: 0, unread: 0 })
 const recentFiles = ref([])
-const health = ref({ api: '—', latency: 0, deps: '内网可见' })
+const health = ref({ api: '—', latency: 0, deps: t('内网可见') })
 
 async function load() {
   loading.value = true
@@ -162,7 +163,7 @@ async function load() {
     } catch {
       health.value.api = 'down'
     }
-    health.value.deps = '内网可见'
+    health.value.deps = t('内网可见')
   } finally { loading.value = false }
 }
 

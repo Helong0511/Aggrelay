@@ -14,6 +14,10 @@ import (
 const (
 	// ActionLogin 表示登录操作。
 	ActionLogin = "auth.login"
+	// ActionLoginLock 表示登录失败次数过多导致账户暂时锁定。
+	ActionLoginLock = "auth.login.lock"
+	// ActionLoginUnlock 表示超级管理员解除临时登录锁定。
+	ActionLoginUnlock = "auth.login.unlock"
 	// ActionUserCreate 表示管理员创建用户操作。
 	ActionUserCreate = "user.create"
 	// ActionRegistrationSubmit 表示用户提交注册申请。
@@ -110,6 +114,12 @@ type Event struct {
 	ClientIP  string
 	UserAgent string
 	RequestID string
+	// Username 只用于通知展示，不写入审计表。
+	Username string
+	// Detail 是通知里的详细说明，不写入审计表。为空时由通知按 Reason 生成可读说明。
+	Detail string
+	// SkipNotify 为 true 时仍写入审计，但不发送 Telegram 操作通知。
+	SkipNotify bool
 }
 
 // Recorder 记录审计事件。失败不得阻断主业务。

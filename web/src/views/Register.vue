@@ -1,5 +1,20 @@
 <template>
   <div class="register-page">
+    <el-dropdown trigger="click" @command="setLanguage">
+      <button class="lang-switch" type="button" :aria-label="t('languageLabel')">
+        {{ t('languageName') }}
+      </button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item
+            v-for="option in languageOptions"
+            :key="option.value"
+            :command="option.value"
+            :disabled="option.value === currentLanguage"
+          >{{ option.label }}</el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
     <div class="register-card">
       <div class="brand">
         <div class="logo-mark">A</div>
@@ -55,13 +70,15 @@
           <span class="muted">{{ $t('已有账号？') }}</span>
           <el-link type="primary" underline="never" @click="$router.replace('/login')">{{ $t('返回登录') }}</el-link>
         </div>
+
+        <div class="register-tip">{{ t('registerTip') }}</div>
       </template>
     </div>
   </div>
 </template>
 
 <script setup>
-import { t } from '../i18n'
+import { t, setLanguage, currentLanguage, languageOptions } from '../i18n'
 import { ref, reactive } from 'vue'
 import { User, Lock, Message } from '@element-plus/icons-vue'
 import api from '../utils/request'
@@ -104,18 +121,14 @@ async function handleSubmit() {
     loading.value = true
     try {
       await api.post('/api/v1/auth/register', {
-        username: form.username.trim(),
+        username: form.username.trim().toLowerCase(),
         email: form.email.trim(),
         password: form.password
       })
       submitted.value = true
       notify.success(t('注册申请已提交，等待审核'))
-    } catch (err) {
-      if (err?.code === 'username_exists') {
-        notify.warning(t('该用户名已被占用，请更换'))
-      } else if (err?.code === 'registration_pending') {
-        notify.warning(t('该用户名已有待审核的申请，请耐心等待'))
-      }
+    } catch {
+      // 失败原因已由页面顶部提示展示，注册框内不再重复显示。
     } finally {
       loading.value = false
     }
@@ -124,6 +137,18 @@ async function handleSubmit() {
 </script>
 
 <style scoped>
+.lang-switch {
+  position: fixed;
+  top: 14px; right: 14px;
+  z-index: 2001;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--fg-secondary);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
 .register-page {
   min-height: 100vh;
   background: var(--bg-page);
@@ -140,6 +165,15 @@ async function handleSubmit() {
   border-radius: 12px;
   padding: 32px;
   box-shadow: 0 4px 24px rgba(16, 24, 40, 0.08);
+  overflow-wrap: anywhere;
+}
+.register-tip {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.6;
 }
 .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
 .logo-mark {

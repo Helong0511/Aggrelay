@@ -64,6 +64,8 @@ var (
 	ErrInvalidArgument = errors.New("用户参数无效")
 	// ErrConflict 表示同一租户内用户名已存在。
 	ErrConflict = errors.New("用户名已存在")
+	// ErrClosedIdentity 表示用户名或邮箱属于已注销账户，不能再次注册。
+	ErrClosedIdentity = errors.New("已注销账户不能再次注册")
 	// ErrSessionInvalid 表示用户、租户状态或安全纪元不再允许当前会话继续使用。
 	ErrSessionInvalid = errors.New("会话已失效")
 )
@@ -95,6 +97,78 @@ type Store interface {
 	Create(ctx context.Context, u *User) error
 	RecordLoginFailure(ctx context.Context, tenantID, userID string, maxAttempts int, lockDuration time.Duration) error
 	RecordLoginSuccess(ctx context.Context, tenantID, userID string) error
+}
+
+// ListLoginLocks 返回租户内仍处于临时登录锁定的账户。
+func (s *PostgresStore) ListLoginLocks(ctx context.Context, tenantID string) ([]LoginLock, error) {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id::text, username, status, failed_login_attempts, locked_until
+FROM users
+WHERE tenant_id = $1::uuid AND deleted_at IS NULL
+  AND locked_until IS NOT NULL AND locked_until > now()
+ORDER BY locked_until DESC, username ASC
+LIMIT 200`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("查询临时登录锁定失败: %w", err)
+	}
+	defer rows.Close()
+	out := make([]LoginLock, 0)
+	for rows.Next() {
+		var item LoginLock
+		if err := rows.Scan(&item.ID, &item.Username, &item.Status, &item.FailedLoginAttempts, &item.LockedUntil); err != nil {
+			return nil, fmt.Errorf("读取临时登录锁定失败: %w", err)
+		}
+		item.LockedUntil = item.LockedUntil.UTC()
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ClearLoginLock 清除临时登录锁定和失败计数，返回被解除账户的用户名。
+func (s *PostgresStore) ClearLoginLock(ctx context.Context, tenantID, userID string) (string, error) {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return "", ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(userID); err != nil {
+		return "", ErrInvalidArgument
+	}
+	var username string
+	err := s.db.QueryRowContext(ctx, `UPDATE users
+SET failed_login_attempts = 0, locked_until = NULL, updated_at = now()
+WHERE tenant_id = $1::uuid AND id = $2::uuid AND deleted_at IS NULL
+RETURNING username`, tenantID, userID).Scan(&username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("解除临时登录锁定失败: %w", err)
+	}
+	return username, nil
+}
+
+// HasRole 判断用户是否绑定指定角色。登录锁定提示用它区分超级管理员与其他账号。
+func (s *PostgresStore) HasRole(ctx context.Context, tenantID, userID, role string) (bool, error) {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return false, ErrInvalidArgument
+	}
+	if _, err := uuid.Parse(userID); err != nil {
+		return false, ErrInvalidArgument
+	}
+	role = strings.TrimSpace(role)
+	if role == "" {
+		return false, ErrInvalidArgument
+	}
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+SELECT 1 FROM casbin_rule
+WHERE ptype = 'g' AND v0 = $1 AND v1 = $2 AND v2 = $3
+)`, userID, role, tenantID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("查询用户角色失败: %w", err)
+	}
+	return exists, nil
 }
 
 const findQuery = `SELECT id::text, tenant_id::text, username, password_hash, status, security_epoch,
@@ -197,12 +271,45 @@ func (s *PostgresStore) RecordLoginSuccess(ctx context.Context, tenantID, userID
 const createQuery = `INSERT INTO users (id, tenant_id, username, password_hash, status)
 VALUES ($1::uuid, $2::uuid, $3, $4, $5)`
 
+// ClosedIdentityTaken 判断用户名或邮箱是否属于已注销账户。
+func (s *PostgresStore) ClosedIdentityTaken(ctx context.Context, tenantID, username, email string) (bool, error) {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return false, ErrInvalidArgument
+	}
+	username = strings.ToLower(strings.TrimSpace(username))
+	email = strings.TrimSpace(email)
+	if username == "" && email == "" {
+		return false, ErrInvalidArgument
+	}
+	var taken bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+SELECT 1 FROM users
+WHERE tenant_id = $1::uuid AND status = 'closed'
+  AND (
+    ($2 <> '' AND username = $2)
+    OR ($3 <> '' AND email <> '' AND lower(email) = lower($3))
+  )
+)`, tenantID, username, email).Scan(&taken)
+	if err != nil {
+		return false, fmt.Errorf("查询已注销账户失败: %w", err)
+	}
+	return taken, nil
+}
+
 // Create 写入新用户。同一租户内用户名冲突返回 ErrConflict。
+// 已注销账户占用过的用户名不能再次创建。
 func (s *PostgresStore) Create(ctx context.Context, u *User) error {
 	if err := validateCreate(u); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, createQuery,
+	taken, err := s.ClosedIdentityTaken(ctx, u.TenantID, u.Username, "")
+	if err != nil {
+		return err
+	}
+	if taken {
+		return ErrClosedIdentity
+	}
+	_, err = s.db.ExecContext(ctx, createQuery,
 		u.ID, u.TenantID, u.Username, u.PasswordHash, u.Status)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -222,7 +329,18 @@ type Summary struct {
 	CreatedAt time.Time
 	// SubjectType 是用户主体类型（platform / agent / customer / downstream）。
 	// 平台用户与其它类型用户共用这张列表，分类只是展示维度，不改变租户与授权边界。
-	SubjectType string
+	SubjectType         string
+	FailedLoginAttempts int
+	LockedUntil         *time.Time
+}
+
+// LoginLock 是当前仍处于临时登录锁定的账户。
+type LoginLock struct {
+	ID                  string
+	Username            string
+	Status              string
+	FailedLoginAttempts int
+	LockedUntil         time.Time
 }
 
 // 列表状态过滤取值。
@@ -247,7 +365,8 @@ type ListOptions struct {
 	AfterID  string    // 与 After 配对的用户标识，必须是合法 UUID
 }
 
-const listSelectQuery = `SELECT id::text, username, status, created_at, subject_type
+const listSelectQuery = `SELECT id::text, username, status, created_at, subject_type,
+failed_login_attempts, locked_until
 FROM users
 WHERE tenant_id = $1::uuid AND deleted_at IS NULL
 AND ($2 = '' OR status = $2)
@@ -303,9 +422,14 @@ func (s *PostgresStore) ListByTenant(ctx context.Context, tenantID string, opts 
 	var out []Summary
 	for rows.Next() {
 		var item Summary
+		var lockedUntil sql.NullTime
 		if err := rows.Scan(&item.ID, &item.Username, &item.Status, &item.CreatedAt,
-			&item.SubjectType); err != nil {
+			&item.SubjectType, &item.FailedLoginAttempts, &lockedUntil); err != nil {
 			return nil, fmt.Errorf("读取用户失败: %w", err)
+		}
+		if lockedUntil.Valid {
+			value := lockedUntil.Time.UTC()
+			item.LockedUntil = &value
 		}
 		out = append(out, item)
 	}

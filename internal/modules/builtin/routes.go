@@ -14,5 +14,6 @@ func RouteBindings() []module.RouteBinding {
 		{ModuleCode: CodeRegistration, PathPrefix: "/api/v1/registrations"},
 		{ModuleCode: CodeOpenAPI, PathPrefix: "/api/v1/open-api"},
 		{ModuleCode: CodeOpenAPI, PathPrefix: "/api/v1/open"},
+		{ModuleCode: CodeTelegram, PathPrefix: "/api/v1/telegram"},
 	}
 }

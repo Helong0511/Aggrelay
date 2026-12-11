@@ -36,6 +36,8 @@ var (
 	ErrPendingExists = errors.New("该用户名已有待审核的注册申请")
 	// ErrUsernameTaken 表示用户名已被占用。
 	ErrUsernameTaken = errors.New("用户名已存在")
+	// ErrClosedIdentity 表示用户名或邮箱属于已注销账户，不能再次注册。
+	ErrClosedIdentity = errors.New("已注销账户不能再次注册")
 )
 
 // Request 是一条注册申请。
@@ -67,6 +69,7 @@ type ListOptions struct {
 	Limit   int       // 1..MaxListLimit，超出或未指定时取 DefaultListLimit
 	After   time.Time // 非零时只返回排序位置在该时间与标识之后的记录
 	AfterID string    // 与 After 配对的申请标识，必须是合法 UUID
+	Query   string    // 按申请用户名模糊查询；为空表示不过滤
 }
 
 // Store 抽象注册申请读写。
@@ -112,16 +115,28 @@ const listSelectQuery = `SELECT id::text, tenant_id::text, username, email, pass
     submitted_at, COALESCE(host(submitted_ip), ''), user_agent,
     COALESCE(reviewed_by::text, ''), reviewed_at, review_note
 FROM registration_requests
-WHERE tenant_id = $1::uuid AND ($2 = '' OR status = $2)`
+WHERE tenant_id = $1::uuid AND ($2 = '' OR status = $2)
+  AND ($3 = '' OR username ILIKE $3 ESCAPE '\')`
 
 const listQuery = listSelectQuery + `
 ORDER BY submitted_at DESC, id DESC
-LIMIT $3`
+LIMIT $4`
 
 const listAfterQuery = listSelectQuery + `
-AND (submitted_at, id) < ($3::timestamptz, $4::uuid)
+AND (submitted_at, id) < ($4::timestamptz, $5::uuid)
 ORDER BY submitted_at DESC, id DESC
-LIMIT $5`
+LIMIT $6`
+
+func likeContains(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	raw = strings.ReplaceAll(raw, `\`, `\\`)
+	raw = strings.ReplaceAll(raw, `%`, `\%`)
+	raw = strings.ReplaceAll(raw, `_`, `\_`)
+	return "%" + raw + "%"
+}
 
 // List 按租户查询注册申请，status 为空表示全部状态；
 // 按提交时间倒序、申请标识倒序稳定排序，支持键集游标分页。
@@ -131,19 +146,20 @@ func (s *PostgresStore) List(ctx context.Context, tenantID string, opts ListOpti
 		limit = DefaultListLimit
 	}
 	status := strings.TrimSpace(opts.Status)
+	query := likeContains(opts.Query)
 	fetch := limit + 1
 	var (
 		rows *sql.Rows
 		err  error
 	)
 	if opts.After.IsZero() {
-		rows, err = s.db.QueryContext(ctx, listQuery, tenantID, status, fetch)
+		rows, err = s.db.QueryContext(ctx, listQuery, tenantID, status, query, fetch)
 	} else {
 		afterID := strings.TrimSpace(opts.AfterID)
 		if _, parseErr := uuid.Parse(afterID); parseErr != nil {
 			return nil, fmt.Errorf("%w: 游标申请标识必须为 UUID", ErrNotFound)
 		}
-		rows, err = s.db.QueryContext(ctx, listAfterQuery, tenantID, status,
+		rows, err = s.db.QueryContext(ctx, listAfterQuery, tenantID, status, query,
 			opts.After.UTC(), afterID, fetch)
 	}
 	if err != nil {
@@ -180,8 +196,8 @@ FROM registration_requests
 WHERE tenant_id = $1::uuid AND id = $2::uuid
 FOR UPDATE`
 
-const insertUserQuery = `INSERT INTO users (id, tenant_id, username, password_hash, status)
-VALUES ($1::uuid, $2::uuid, $3, $4, 'active')`
+const insertUserQuery = `INSERT INTO users (id, tenant_id, username, password_hash, status, email, display_name)
+VALUES ($1::uuid, $2::uuid, $3, $4, 'active', $5, $3)`
 
 const approveQuery = `UPDATE registration_requests
 SET status = 'approved', reviewed_by = $3::uuid, reviewed_at = $4, updated_at = $4
@@ -212,9 +228,23 @@ func (s *PostgresStore) Approve(ctx context.Context, tenantID, id, reviewerID st
 	if status != StatusPending {
 		return nil, ErrNotPending
 	}
+	var closedTaken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+SELECT 1 FROM users
+WHERE tenant_id = $1::uuid AND status = 'closed'
+  AND (
+    username = $2
+    OR ($3 <> '' AND email <> '' AND lower(email) = lower($3))
+  )
+)`, tenantID, username, strings.TrimSpace(email)).Scan(&closedTaken); err != nil {
+		return nil, fmt.Errorf("查询已注销账户失败: %w", err)
+	}
+	if closedTaken {
+		return nil, ErrClosedIdentity
+	}
 
 	userID := uuid.NewString()
-	if _, err := tx.ExecContext(ctx, insertUserQuery, userID, tenantID, username, passwordHash); err != nil {
+	if _, err := tx.ExecContext(ctx, insertUserQuery, userID, tenantID, username, passwordHash, strings.TrimSpace(email)); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return nil, ErrUsernameTaken

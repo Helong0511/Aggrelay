@@ -139,6 +139,11 @@ func (h *CreateUserHandler) Create(w http.ResponseWriter, r *http.Request) {
 		createErr = h.store.Create(r.Context(), u)
 	}
 	if createErr != nil {
+		if errors.Is(createErr, user.ErrClosedIdentity) || errors.Is(createErr, rbac.ErrClosedIdentity) {
+			h.record(r, claims.TenantID, claims.UserID, audit.ResultFailure, "closed_identity")
+			writeError(w, http.StatusConflict, "closed_identity", "该用户名或邮箱属于已注销账户，不能再次注册")
+			return
+		}
 		if errors.Is(createErr, user.ErrConflict) || errors.Is(createErr, rbac.ErrConflict) {
 			logx.WithContext(r.Context()).Infof("创建用户冲突: tenant=%s username=%s", claims.TenantID, username)
 			h.record(r, claims.TenantID, claims.UserID, audit.ResultFailure, "username_exists")
@@ -235,11 +240,14 @@ func NewUserListHandler(store UserListStore) (*UserListHandler, error) {
 }
 
 type userView struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"created_at"`
-	SubjectType string `json:"subject_type"`
+	ID                  string `json:"id"`
+	Username            string `json:"username"`
+	Status              string `json:"status"`
+	CreatedAt           string `json:"created_at"`
+	SubjectType         string `json:"subject_type"`
+	FailedLoginAttempts int    `json:"failed_login_attempts"`
+	LockedUntil         string `json:"locked_until,omitempty"`
+	LoginLocked         bool   `json:"login_locked"`
 }
 
 type userListResponse struct {
@@ -312,14 +320,21 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 		items = items[:limit]
 	}
 	views := make([]userView, 0, len(items))
+	now := time.Now().UTC()
 	for _, item := range items {
-		views = append(views, userView{
-			ID:          item.ID,
-			Username:    item.Username,
-			Status:      item.Status,
-			CreatedAt:   item.CreatedAt.UTC().Format(time.RFC3339),
-			SubjectType: item.SubjectType,
-		})
+		view := userView{
+			ID:                  item.ID,
+			Username:            item.Username,
+			Status:              item.Status,
+			CreatedAt:           item.CreatedAt.UTC().Format(time.RFC3339),
+			SubjectType:         item.SubjectType,
+			FailedLoginAttempts: item.FailedLoginAttempts,
+			LoginLocked:         item.LockedUntil != nil && item.LockedUntil.After(now),
+		}
+		if item.LockedUntil != nil {
+			view.LockedUntil = item.LockedUntil.UTC().Format(time.RFC3339)
+		}
+		views = append(views, view)
 	}
 	nextCursor := ""
 	if hasMore && len(items) > 0 {

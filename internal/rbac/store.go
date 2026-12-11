@@ -34,6 +34,8 @@ var (
 	ErrNotFound = errors.New("目标不存在")
 	// ErrConflict 表示唯一键冲突（同名角色、重复功能点等）。
 	ErrConflict = errors.New("名称已存在")
+	// ErrClosedIdentity 表示用户名或邮箱属于已注销账户，不能再次创建。
+	ErrClosedIdentity = errors.New("已注销账户不能再次注册")
 	// ErrInvalidArgument 表示输入不合法。
 	ErrInvalidArgument = errors.New("参数不合法")
 	// ErrProtectedRole 表示内置角色禁止删除或改名。
@@ -527,6 +529,20 @@ func (s *Store) CreateUserWithRoles(ctx context.Context, u *user.User, in UserIn
 	defer func() { _ = tx.Rollback() }()
 	if err := assertRolesDefinedTx(ctx, tx, u.TenantID, roles); err != nil {
 		return nil, err
+	}
+	var closedTaken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+SELECT 1 FROM users
+WHERE tenant_id = $1::uuid AND status = 'closed'
+  AND (
+    username = $2
+    OR ($3 <> '' AND email <> '' AND lower(email) = lower($3))
+  )
+)`, u.TenantID, u.Username, strings.TrimSpace(in.Email)).Scan(&closedTaken); err != nil {
+		return nil, fmt.Errorf("查询已注销账户失败: %w", err)
+	}
+	if closedTaken {
+		return nil, ErrClosedIdentity
 	}
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO users

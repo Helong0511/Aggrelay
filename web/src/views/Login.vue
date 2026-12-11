@@ -86,7 +86,7 @@
         <el-link type="primary" underline="never" @click="$router.push('/register')">{{ t('registerLink') }}</el-link>
       </div>
 
-      <div class="login-tip">{{ t('registerTip') }}</div>
+      <div class="login-tip">{{ t('loginTip') }}</div>
     </div>
 
     <div class="login-footer">© {{ new Date().getFullYear() }} Aggrelay</div>
@@ -113,7 +113,6 @@ const formRef = ref(null)
 const mfaChallenge = ref(null)
 const mfaCode = ref('')
 const mfaRecovery = ref('')
-
 const form = reactive({ username: '', password: '' })
 
 // rules 必须是响应式的：切换语言后重新校验时提示文案才会跟着变。
@@ -121,6 +120,10 @@ const rules = computed(() => ({
   username: [{ required: true, message: t('errRequiredLogin'), trigger: 'blur' }],
   password: [{ required: true, message: t('errRequiredPassword'), trigger: 'blur' }]
 }))
+
+function normalizedLogin() {
+  return { username: form.username.trim().toLowerCase(), password: form.password }
+}
 
 // 清除旧语言下已展开的校验提示，避免界面上同时出现两种语言。
 watch(currentLanguage, () => formRef.value?.clearValidate())
@@ -138,7 +141,7 @@ async function handleSubmit() {
     if (!valid) return
     loading.value = true
     try {
-      const res = await auth.login({ ...form })
+      const res = await auth.login(normalizedLogin())
       if (res && res.mfa_required) {
         mfaChallenge.value = res
         mfaCode.value = ''
@@ -147,7 +150,7 @@ async function handleSubmit() {
       }
       finishLogin()
     } catch {
-      // request.js 已统一提示
+      // 失败原因已由页面顶部提示展示，登录框内不再重复显示。
     } finally {
       loading.value = false
     }
@@ -168,7 +171,7 @@ async function submitMFA() {
     mfaChallenge.value = null
     finishLogin()
   } catch {
-    // request.js 已统一提示；保留挑战票据与输入便于重试
+    // 保留挑战票据与输入便于重试；失败原因只在页面顶部提示。
   } finally { loading.value = false }
 }
 

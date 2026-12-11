@@ -35,7 +35,12 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0028_userlife_unfreeze_job', '404905b8cb05e4d6ab324ecb60ce55deb9d72798ce10ab25d0c75720e06cc9fd'),
     ('0029_permission_code_view_and_module_contrib', '67c298caa13ae588c6a5070b19b170f27e8cf29dd0c785e5bb6324e311a5b2aa'),
     ('0030_openapi_key_owner', 'e5b7d6901947e57ec9fed5420ed955e0be4ea13e833ea6e6fdd40bd74e07a06a'),
-    ('0031_scheduler_job_delete_permission', 'b95163afd22f75b299cd76ba288e7c33256824aa1a9fb048fb2af8016d2a88a3')
+    ('0031_scheduler_job_delete_permission', 'b95163afd22f75b299cd76ba288e7c33256824aa1a9fb048fb2af8016d2a88a3'),
+    ('0032_resource_schedule', 'c007aba976648c12ff71acd26a2b4fe295fff01ee2ccf04ce90a7dc6eff11249'),
+    ('0033_task_approve_permission', '410502d27348bdd3e03468172d2a8f05e9e7153754dbf3f8d054019ddef0a444'),
+    ('0034_telegram_notify', '9f6287f0818eae59ae45acc5e66fce11369e5ea105f14794cbfdabbffd96c90c'),
+    ('0035_login_lock_admin', '8fbbeb38126123e63c2f628f6f58fbea26c651501c4e025b31279e788fe0cfcd'),
+    ('0036_login_ip_locks', '9d9c113a0ae81067c2f75ccca1414cbe31e5699ef2297e6bac4f6ad95f44f6fa')
 ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

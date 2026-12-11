@@ -50,21 +50,29 @@ const (
 // Profile 为空时等价于 l2，保证既有配置与调用方无需改动即可保持原始行为。
 type Config struct {
 	rest.RestConf
-	Profile       string            `json:",default=l2"`
-	Features      FeatureConf       `json:",optional"`
-	Network       NetworkConf       `json:",optional"`
-	Adapters      AdapterConf       `json:",optional"`
-	API           APIConf           `json:",optional"`
-	ObjectStorage ObjectStorageConf `json:",optional"`
-	Database      DatabaseConf
-	Redis         RedisConf
-	Auth          AuthConf
-	App           AppConf
-	RateLimit     RateLimitConf
-	FileStorage   FileStorageConf
-	Webhook       WebhookConf     `json:",optional"`
-	EventWorker   EventWorkerConf `json:",optional"`
-	I18n          I18nConf        `json:",optional"`
+	Profile          string            `json:",default=l2"`
+	Features         FeatureConf       `json:",optional"`
+	Network          NetworkConf       `json:",optional"`
+	Adapters         AdapterConf       `json:",optional"`
+	API              APIConf           `json:",optional"`
+	ObjectStorage    ObjectStorageConf `json:",optional"`
+	Database         DatabaseConf
+	Redis            RedisConf
+	Auth             AuthConf
+	App              AppConf
+	RateLimit        RateLimitConf
+	FileStorage      FileStorageConf
+	Webhook          WebhookConf          `json:",optional"`
+	EventWorker      EventWorkerConf      `json:",optional"`
+	I18n             I18nConf             `json:",optional"`
+	ResourceSchedule ResourceScheduleConf `json:",optional"`
+}
+
+// ResourceScheduleConf 控制秒级资源动态匹配。省略时默认启用。
+type ResourceScheduleConf struct {
+	Disabled       bool `json:",default=false"`
+	IntervalMs     int  `json:",default=1000"`
+	MemoryLimitMiB int  `json:",optional"`
 }
 
 // I18nConf 描述多区域适配策略。
@@ -483,6 +491,15 @@ func (c *Config) Validate() error {
 	}
 	if err := c.RateLimit.validate(); err != nil {
 		return err
+	}
+	if c.ResourceSchedule.IntervalMs == 0 {
+		c.ResourceSchedule.IntervalMs = 1000
+	}
+	if c.ResourceSchedule.IntervalMs < 500 || c.ResourceSchedule.IntervalMs > 5000 {
+		return fmt.Errorf("ResourceSchedule IntervalMs 必须在 500..5000 之间，当前为 %d", c.ResourceSchedule.IntervalMs)
+	}
+	if c.ResourceSchedule.MemoryLimitMiB < 0 || c.ResourceSchedule.MemoryLimitMiB > 65536 {
+		return fmt.Errorf("ResourceSchedule MemoryLimitMiB 超出范围")
 	}
 	if err := c.FileStorage.validate(); err != nil {
 		return err

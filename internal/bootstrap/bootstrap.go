@@ -34,6 +34,8 @@ func DefaultAdminPermissions() []Permission {
 	return []Permission{
 		{Object: "/api/v1/users", Action: "GET"},
 		{Object: "/api/v1/users", Action: "POST"},
+		{Object: "/api/v1/users/login-locks", Action: "GET"},
+		{Object: "/api/v1/users/login-unlock", Action: "POST"},
 		{Object: "/api/v1/registrations", Action: "GET"},
 		{Object: "/api/v1/registrations", Action: "POST"},
 		{Object: "/api/v1/authz/roles", Action: "GET"},
@@ -48,6 +50,7 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/files", Action: "DELETE"},
 		{Object: "/api/v1/tasks", Action: "GET"},
 		{Object: "/api/v1/tasks", Action: "POST"},
+		{Object: "/api/v1/tasks/approve", Action: "POST"},
 		{Object: "/api/v1/events", Action: "GET"},
 		{Object: "/api/v1/events", Action: "POST"},
 		{Object: "/api/v1/notifications", Action: "GET"},
@@ -65,6 +68,7 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/audit-logs", Action: "GET"},
 		{Object: "/api/v1/platform/modules", Action: "GET"},
 		// V2.0：系统设置 / 定时任务 / 开放 API
+		{Object: "/api/v1/system/resource-schedule", Action: "GET"},
 		{Object: "/api/v1/system/settings", Action: "GET"},
 		{Object: "/api/v1/system/settings", Action: "PUT"},
 		{Object: "/api/v1/scheduler/jobs", Action: "GET"},
@@ -100,6 +104,9 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/user-lifecycle/close", Action: "POST"},
 		{Object: "/api/v1/user-lifecycle/close-confirm", Action: "POST"},
 		{Object: "/api/v1/user-lifecycle/restore-closed", Action: "POST"},
+		{Object: "/api/v1/telegram/settings", Action: "GET"},
+		{Object: "/api/v1/telegram/settings", Action: "PUT"},
+		{Object: "/api/v1/telegram/test", Action: "POST"},
 	}
 }
 

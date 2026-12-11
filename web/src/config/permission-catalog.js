@@ -19,12 +19,15 @@ export const PERMISSION_ACTIONS = ['GET', 'POST', 'PUT', 'DELETE']
 export const PERMISSION_CATALOG = [
   { object: '/api/v1/files', group: 'files', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   { object: '/api/v1/tasks', group: 'tasks', actions: ['GET', 'POST'] },
+  { object: '/api/v1/tasks/approve', group: 'tasks', actions: ['POST'] },
   { object: '/api/v1/notifications', group: 'notifications', actions: ['GET', 'POST'] },
   {
     object: '/api/v1/users', group: 'users',
     actions: ['GET', 'POST', 'PUT'],
     settings: true
   },
+  { object: '/api/v1/users/login-locks', group: 'users', actions: ['GET'], settings: true },
+  { object: '/api/v1/users/login-unlock', group: 'users', actions: ['POST'], settings: true },
   { object: '/api/v1/registrations', group: 'registrationReview', actions: ['GET', 'POST'] },
   { object: '/api/v1/authz/roles', group: 'permissions', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   { object: '/api/v1/authz/permissions', group: 'permissions', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
@@ -34,6 +37,7 @@ export const PERMISSION_CATALOG = [
   { object: '/api/v1/audit-logs', group: 'permissions', actions: ['GET'] },
   { object: '/api/v1/platform/modules', group: 'platform', actions: ['GET'] },
   // V2.0：系统设置 / 定时任务 / 开放 API
+  { object: '/api/v1/system/resource-schedule', group: 'system', actions: ['GET'] },
   { object: '/api/v1/system/settings', group: 'system', actions: ['GET', 'PUT'] },
   { object: '/api/v1/scheduler/jobs', group: 'system', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
   { object: '/api/v1/open-api/endpoints', group: 'platform', actions: ['GET', 'POST', 'PUT', 'DELETE'] },
@@ -63,7 +67,9 @@ export const PERMISSION_CATALOG = [
   { object: '/api/v1/user-lifecycle/lock', group: 'userLifecycle', actions: ['POST'], settings: true },
   { object: '/api/v1/user-lifecycle/close', group: 'userLifecycle', actions: ['POST'], settings: true },
   { object: '/api/v1/user-lifecycle/close-confirm', group: 'userLifecycle', actions: ['POST'], settings: true },
-  { object: '/api/v1/user-lifecycle/restore-closed', group: 'userLifecycle', actions: ['POST'], settings: true }
+  { object: '/api/v1/user-lifecycle/restore-closed', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/telegram/settings', group: 'system', actions: ['GET', 'PUT'] },
+  { object: '/api/v1/telegram/test', group: 'system', actions: ['POST'] }
 ]
 
 /**

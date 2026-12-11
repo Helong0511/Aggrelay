@@ -30,20 +30,22 @@ import (
 	"aggrelay/internal/cache"
 	"aggrelay/internal/config"
 	"aggrelay/internal/coordinator"
+	"aggrelay/internal/coreversion"
 	"aggrelay/internal/db"
 	"aggrelay/internal/event"
 	"aggrelay/internal/filemeta"
 	"aggrelay/internal/fileretention"
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/idempotency"
-	"aggrelay/internal/coreversion"
 	"aggrelay/internal/modules/builtin"
+	"aggrelay/internal/modules/telegram"
 	"aggrelay/internal/notify"
 	"aggrelay/internal/platform/module"
 	"aggrelay/internal/platform/versioncheck"
 	"aggrelay/internal/ratelimit"
 	"aggrelay/internal/rbac"
 	"aggrelay/internal/registration"
+	"aggrelay/internal/resload"
 	"aggrelay/internal/scheduler"
 	"aggrelay/internal/storage"
 	"aggrelay/internal/sysconfig"
@@ -205,7 +207,11 @@ func New(cfg *config.Config) (*App, error) {
 	}
 	userStore := user.NewPostgresStore(sqlDB)
 	tenantStore := tenant.NewPostgresStore(sqlDB)
-	recorder := audit.NewPostgresRecorder(sqlDB)
+	telegramSvc, err := telegram.NewService(sqlDB, cfg.Auth.JWTSecret())
+	if err != nil {
+		return nil, err
+	}
+	recorder := telegram.WrapRecorder(audit.NewPostgresRecorder(sqlDB), telegramSvc)
 	securityRecorder := audit.NewPostgresSecurityRecorder(sqlDB)
 	loginHandler, err := api.NewLoginHandler(userStore, issuer, cfg.Auth.JWTTTL(), recorder)
 	if err != nil {
@@ -262,6 +268,10 @@ func New(cfg *config.Config) (*App, error) {
 		}),
 	)
 	lifecycleHandler, err := api.NewLifecycleHandler(lifecycleStore, enforcer)
+	if err != nil {
+		return nil, err
+	}
+	loginLockHandler, err := api.NewLoginLockHandler(userStore, enforcer, recorder)
 	if err != nil {
 		return nil, err
 	}
@@ -475,6 +485,21 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
+	scheduleStore := resload.NewStore(sqlDB)
+	scheduleEngine := resload.NewEngine(resload.Options{
+		Interval:    time.Duration(cfg.ResourceSchedule.IntervalMs) * time.Millisecond,
+		PoolMax:     cfg.Database.MaxOpenConns,
+		MaxInFlight: cfg.App.MaxInFlight,
+		MemoryMiB:   int64(cfg.ResourceSchedule.MemoryLimitMiB),
+		Writer:      sqlDB,
+		Reader:      readDB,
+		Enabled:     !cfg.ResourceSchedule.Disabled,
+	}, scheduleStore)
+	scheduleHandler, err := api.NewResourceScheduleHandler(scheduleEngine)
+	if err != nil {
+		return nil, err
+	}
+
 	limitAPI := httpx.LimitConcurrency(cfg.App.MaxInFlight)
 	checkers := []httpx.Checker{dbChecker{conn: sqlDB}}
 	if redisClient != nil {
@@ -507,6 +532,12 @@ func New(cfg *config.Config) (*App, error) {
 			Handler: authed(api.MeWithPermissions(enforcer, cfg.FileStorage.MaxUploadBytes))},
 		{Method: http.MethodGet, Path: "/api/v1/users",
 			Handler: permitted("/api/v1/users", http.MethodGet, userListHandler.List)},
+		{Method: http.MethodGet, Path: "/api/v1/users/login-locks",
+			Handler: permitted("/api/v1/users/login-locks", http.MethodGet, loginLockHandler.List)},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/login-unlock",
+			Handler: permitted("/api/v1/users/login-unlock", http.MethodPost, idempotent(loginLockHandler.Unlock))},
+		{Method: http.MethodPost, Path: "/api/v1/users/login-ip-unlock",
+			Handler: permitted("/api/v1/users/login-unlock", http.MethodPost, idempotent(loginLockHandler.UnlockIP))},
 		{Method: http.MethodPost, Path: "/api/v1/users",
 			Handler: permitted("/api/v1/users", http.MethodPost, idempotent(createUserHandler.Create))},
 		{Method: http.MethodPost, Path: "/api/v1/authz/roles",
@@ -573,6 +604,22 @@ func New(cfg *config.Config) (*App, error) {
 		{Method: http.MethodGet, Path: "/api/v1/platform/modules",
 			Handler: permitted("/api/v1/platform/modules", http.MethodGet, platformModulesHandler.List)},
 		// ---- V2.0：系统设置 / 定时任务 / 开放 API ----
+		{Method: http.MethodGet, Path: "/api/v1/system/resource-schedule",
+			Handler: permitted("/api/v1/system/resource-schedule", http.MethodGet, scheduleHandler.Status)},
+		{Method: http.MethodGet, Path: "/api/v1/system/resource-schedule/logs",
+			Handler: permitted("/api/v1/system/resource-schedule", http.MethodGet, scheduleHandler.Logs)},
+		{Method: http.MethodGet, Path: "/api/v1/telegram/settings",
+			Handler: permitted("/api/v1/telegram/settings", http.MethodGet, telegramSvc.GetSettingsHandler)},
+		{Method: http.MethodPut, Path: "/api/v1/telegram/settings",
+			Handler: permitted("/api/v1/telegram/settings", http.MethodPut, idempotent(telegramSvc.PutSettingsHandler))},
+		{Method: http.MethodGet, Path: "/api/v1/telegram/rules",
+			Handler: permitted("/api/v1/telegram/settings", http.MethodGet, telegramSvc.GetRulesHandler)},
+		{Method: http.MethodPut, Path: "/api/v1/telegram/rules",
+			Handler: permitted("/api/v1/telegram/settings", http.MethodPut, idempotent(telegramSvc.PutRulesHandler))},
+		{Method: http.MethodGet, Path: "/api/v1/telegram/logs",
+			Handler: permitted("/api/v1/telegram/settings", http.MethodGet, telegramSvc.GetLogsHandler)},
+		{Method: http.MethodPost, Path: "/api/v1/telegram/test",
+			Handler: permitted("/api/v1/telegram/test", http.MethodPost, idempotent(telegramSvc.TestHandler))},
 		{Method: http.MethodGet, Path: "/api/v1/system/settings",
 			Handler: permitted("/api/v1/system/settings", http.MethodGet, settingsHandler.List)},
 		{Method: http.MethodPut, Path: "/api/v1/system/settings",
@@ -709,9 +756,9 @@ func New(cfg *config.Config) (*App, error) {
 			rest.Route{Method: http.MethodPost, Path: "/api/v1/tasks/:id/receipts",
 				Handler: permitted("/api/v1/tasks", http.MethodPost, idempotent(tasksHandler.SubmitReceipt))},
 			rest.Route{Method: http.MethodPost, Path: "/api/v1/tasks/:id/accept",
-				Handler: permitted("/api/v1/tasks", http.MethodPost, idempotent(tasksHandler.Accept))},
+				Handler: permitted("/api/v1/tasks/approve", http.MethodPost, idempotent(tasksHandler.Accept))},
 			rest.Route{Method: http.MethodPost, Path: "/api/v1/tasks/:id/reject",
-				Handler: permitted("/api/v1/tasks", http.MethodPost, idempotent(tasksHandler.Reject))},
+				Handler: permitted("/api/v1/tasks/approve", http.MethodPost, idempotent(tasksHandler.Reject))},
 			rest.Route{Method: http.MethodPost, Path: "/api/v1/tasks/:id/cancel",
 				Handler: permitted("/api/v1/tasks", http.MethodPost, idempotent(tasksHandler.Cancel))},
 		)
@@ -744,6 +791,7 @@ func New(cfg *config.Config) (*App, error) {
 	server.Use(httpx.TraceContextMiddleware)
 	server.Use(httpx.SecurityHeaders)
 	server.Use(moduleGate.RequirePath())
+	server.Use(scheduleEngine.Middleware)
 
 	// 当前无弃用端点，空表为纯透传；派生平台按契约传入 DeprecationTable 即生效。
 	server.Use(httpx.DeprecationMiddleware(nil))
@@ -811,6 +859,8 @@ func New(cfg *config.Config) (*App, error) {
 	application.startBackground(policySyncCtx, func(ctx context.Context) {
 		enforcer.StartSyncLoop(ctx, authz.DefaultSyncInterval)
 	})
+	application.startBackground(policySyncCtx, scheduleEngine.Run)
+	application.startBackground(policySyncCtx, telegramSvc.Run)
 
 	// 后台任务按功能集裁剪；L1 只保留幂等键与安全事件清理。
 	application.startBackground(cleanupCtx, func(ctx context.Context) {

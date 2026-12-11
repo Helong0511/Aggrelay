@@ -25,7 +25,7 @@ const read = (relative) => readFile(path.join(root, relative), "utf8");
 
 const [
   appGo, authzGo, adminGo, rbacGo, meGo, authzHandlerGo, bootstrapGo,
-  sql0016, sql0017, sql0014, sql0018, sql0019, sql0023, sql0024, sql0026, sql0027, sql0031,
+  sql0016, sql0017, sql0014, sql0018, sql0019, sql0023, sql0024, sql0026, sql0027, sql0031, sql0032, sql0033, sql0034, sql0035,
   rolesVue, usersVue, permissionsVue, auditVue, navJs, routerJs,
   workflow, gatesDoc, docIndex, spec
 ] = await Promise.all([
@@ -46,6 +46,10 @@ const [
   read("deploy/migrations/0026_v2_core_settings_scheduler_api.sql"),
   read("deploy/migrations/0027_user_lifecycle.sql"),
   read("deploy/migrations/0031_scheduler_job_delete_permission.sql"),
+  read("deploy/migrations/0032_resource_schedule.sql"),
+  read("deploy/migrations/0033_task_approve_permission.sql"),
+  read("deploy/migrations/0034_telegram_notify.sql"),
+  read("deploy/migrations/0035_login_lock_admin.sql"),
   read("web/src/views/Roles.vue"),
   read("web/src/views/Users.vue"),
   read("web/src/views/Permissions.vue"),
@@ -78,7 +82,7 @@ function frontendPermissionSet() {
  *  已应用迁移不得改写；后续功能点由 additive 迁移追加回填。 */
 function catalogSQLSet() {
   const result = new Set();
-  for (const source of [sql0016, sql0018, sql0023, sql0024, sql0026, sql0027, sql0031]) {
+  for (const source of [sql0016, sql0018, sql0023, sql0024, sql0026, sql0027, sql0031, sql0032, sql0033, sql0034, sql0035]) {
     for (const block of source.matchAll(/INSERT INTO permission_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/g)) {
       for (const m of block[1].matchAll(/\(\s*'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'/g)) {
         result.add(`${m[1]}|${m[2]}`);
@@ -92,7 +96,7 @@ function catalogSQLSet() {
 /** 各迁移的 admin 策略基线（含不经过 permitted() 的 /metrics）。 */
 function baselinePolicySet() {
   const result = new Set();
-  for (const source of [sql0014, sql0017, sql0019, sql0023, sql0024, sql0026, sql0027, sql0031]) {
+  for (const source of [sql0014, sql0017, sql0019, sql0023, sql0024, sql0026, sql0027, sql0031, sql0032, sql0033, sql0034, sql0035]) {
     for (const m of source.matchAll(/\(\s*'(\/api\/v1\/[^']+)'\s*,\s*'([A-Z]+)'\s*\)/g)) {
       result.add(`${m[1]}|${m[2]}`);
     }

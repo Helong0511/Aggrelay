@@ -33,6 +33,15 @@ type stubStore struct {
 	successHits     int
 	loginFailureErr error
 	loginSuccessErr error
+	roles           map[string]bool
+	roleErr         error
+}
+
+func (s *stubStore) HasRole(_ context.Context, _, _, role string) (bool, error) {
+	if s.roleErr != nil {
+		return false, s.roleErr
+	}
+	return s.roles[role], nil
 }
 
 func (s *stubStore) FindByUsername(_ context.Context, _, username string) (*user.User, error) {
@@ -207,11 +216,51 @@ func TestLoginRejectsLockedAccountWithoutVerifyingPassword(t *testing.T) {
 	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
 
 	assertLoginError(t, response, http.StatusForbidden, "account_locked")
+	if body := response.Body.String(); !strings.Contains(body, "分钟") || !strings.Contains(body, "才能恢复") || !strings.Contains(body, "自动解除") {
+		t.Fatalf("锁定提示应说明恢复时间和自动解除: %s", body)
+	}
 	if store.hits != 1 || store.failureHits != 0 || store.successHits != 0 {
 		t.Fatalf("锁定账号不得继续认证或改写计数: %+v", store)
 	}
 	if len(recorder.events) != 1 || recorder.events[0].Reason != "account_locked" {
 		t.Fatalf("锁定拒绝应记录 account_locked 审计: %+v", recorder.events)
+	}
+}
+
+func TestLoginLockedSuperAdminExplainsRecoveryWithoutSupport(t *testing.T) {
+	locked := activeUser(t, testPassword)
+	until := time.Now().Add(12 * time.Minute)
+	locked.LockedUntil = &until
+	store := &stubStore{u: locked, roles: map[string]bool{"admin": true}}
+	handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, response, http.StatusForbidden, "account_locked")
+	body := response.Body.String()
+	if !strings.Contains(body, "超级管理员") || !strings.Contains(body, "无需联系客服或管理员") ||
+		!strings.Contains(body, "其他仍可登录的超级管理员") || !strings.Contains(body, "才能恢复") {
+		t.Fatalf("超级管理员临时锁定应说明无需联系客服以及提前解除方式: %s", body)
+	}
+	if strings.Contains(body, "联系客服。") {
+		t.Fatalf("超级管理员锁定提示不得要求联系客服: %s", body)
+	}
+}
+
+func TestLoginAdminLockedSuperAdminExplainsOtherSuperAdmin(t *testing.T) {
+	locked := activeUser(t, testPassword)
+	locked.Status = user.StatusLocked
+	store := &stubStore{u: locked, roles: map[string]bool{"admin": true}}
+	handler := newLoginHandler(t, store, &stubIssuer{token: "unused"})
+
+	response := httptest.NewRecorder()
+	handler.Login(response, newLoginRequest(`{"tenant_id":"`+testTenantID+`","username":"alice","password":"`+testPassword+`"}`))
+
+	assertLoginError(t, response, http.StatusForbidden, "account_locked")
+	body := response.Body.String()
+	if !strings.Contains(body, "其他仍可登录的超级管理员") || !strings.Contains(body, "服务器上恢复") {
+		t.Fatalf("超级管理员被管理员锁定时应说明由其他超级管理员或服务器恢复: %s", body)
 	}
 }
 
@@ -459,6 +508,9 @@ func TestLoginWritesFailureAudit(t *testing.T) {
 	if event.UserID != "" {
 		t.Fatalf("凭据失败时不得记录用户标识: %+v", event)
 	}
+	if event.Detail != "用户 alice 的密码错误" {
+		t.Fatalf("密码错误通知应写明具体原因: %+v", event)
+	}
 }
 
 func TestLoginWritesAuditForUnknownUser(t *testing.T) {
@@ -471,6 +523,9 @@ func TestLoginWritesAuditForUnknownUser(t *testing.T) {
 
 	if len(recorder.events) != 1 || recorder.events[0].Result != audit.ResultFailure {
 		t.Fatalf("用户不存在也应写入失败审计: %+v", recorder.events)
+	}
+	if recorder.events[0].Detail != "无效的用户名：ghost 不存在" || recorder.events[0].Username != "ghost" {
+		t.Fatalf("未知用户通知应写明无效的用户名: %+v", recorder.events[0])
 	}
 }
 

@@ -19,6 +19,7 @@ var RequiredV2Migrations = []string{
 	"0029_permission_code_view_and_module_contrib",
 	"0030_openapi_key_owner",
 	"0031_scheduler_job_delete_permission",
+	"0032_resource_schedule",
 }
 
 // Report 是启动版本核对结果。

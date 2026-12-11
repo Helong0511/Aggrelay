@@ -886,6 +886,15 @@
                 "rejected"
               ]
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
           }
         ],
         "responses": {
@@ -5330,6 +5339,1353 @@
           "conflict",
           "internal_error"
         ]
+      }
+    },
+    "/api/v1/system/resource-schedule": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getResourceSchedule",
+        "summary": "查看资源动态调度状态",
+        "description": "需要 Bearer 与资源调度查看权限。返回当前硬件负载、业务读写占比、队列积压与资源配额。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/system/resource-schedule/logs": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "listResourceScheduleLogs",
+        "summary": "查看资源调度日志",
+        "description": "需要 Bearer 与资源调度查看权限。返回最近的资源倾斜记录，含触发条件、调整内容与效果验证。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功"
+          },
+          "400": {
+            "description": "limit 非法"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_users_id_lifecycle",
+        "summary": "GET /api/v1/users/{id}/lifecycle",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/logs": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_users_id_lifecycle_logs",
+        "summary": "GET /api/v1/users/{id}/lifecycle/logs",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/freeze": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_freeze",
+        "summary": "POST /api/v1/users/{id}/lifecycle/freeze",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/unfreeze": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_unfreeze",
+        "summary": "POST /api/v1/users/{id}/lifecycle/unfreeze",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/disable": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_disable",
+        "summary": "POST /api/v1/users/{id}/lifecycle/disable",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/restore": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_restore",
+        "summary": "POST /api/v1/users/{id}/lifecycle/restore",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/lock": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_lock",
+        "summary": "POST /api/v1/users/{id}/lifecycle/lock",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/close/request": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_close_request",
+        "summary": "POST /api/v1/users/{id}/lifecycle/close/request",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/close/cancel": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_close_cancel",
+        "summary": "POST /api/v1/users/{id}/lifecycle/close/cancel",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/close/confirm": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_close_confirm",
+        "summary": "POST /api/v1/users/{id}/lifecycle/close/confirm",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/lifecycle/restore-closed": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_users_id_lifecycle_restore_closed",
+        "summary": "POST /api/v1/users/{id}/lifecycle/restore-closed",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/system/settings": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_system_settings",
+        "summary": "GET /api/v1/system/settings",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "put_api_v1_system_settings",
+        "summary": "PUT /api/v1/system/settings",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/scheduler/handlers": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_scheduler_handlers",
+        "summary": "GET /api/v1/scheduler/handlers",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/scheduler/jobs": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_scheduler_jobs",
+        "summary": "GET /api/v1/scheduler/jobs",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_scheduler_jobs",
+        "summary": "POST /api/v1/scheduler/jobs",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/scheduler/jobs/{job_key}": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_scheduler_jobs_job_key",
+        "summary": "GET /api/v1/scheduler/jobs/{job_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "put_api_v1_scheduler_jobs_job_key",
+        "summary": "PUT /api/v1/scheduler/jobs/{job_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "delete_api_v1_scheduler_jobs_job_key",
+        "summary": "DELETE /api/v1/scheduler/jobs/{job_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/scheduler/jobs/{job_key}/runs": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_scheduler_jobs_job_key_runs",
+        "summary": "GET /api/v1/scheduler/jobs/{job_key}/runs",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/scheduler/jobs/{job_key}/run": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_scheduler_jobs_job_key_run",
+        "summary": "POST /api/v1/scheduler/jobs/{job_key}/run",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/open-api/endpoints": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_open_api_endpoints",
+        "summary": "GET /api/v1/open-api/endpoints",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_open_api_endpoints",
+        "summary": "POST /api/v1/open-api/endpoints",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/open-api/endpoints/{endpoint_key}": {
+      "put": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "put_api_v1_open_api_endpoints_endpoint_key",
+        "summary": "PUT /api/v1/open-api/endpoints/{endpoint_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "delete_api_v1_open_api_endpoints_endpoint_key",
+        "summary": "DELETE /api/v1/open-api/endpoints/{endpoint_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/open-api/endpoints/{endpoint_key}/keys": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_open_api_endpoints_endpoint_key_keys",
+        "summary": "POST /api/v1/open-api/endpoints/{endpoint_key}/keys",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/open/{tenant_id}/{endpoint_key}": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "post_api_v1_open_tenant_id_endpoint_key",
+        "summary": "POST /api/v1/open/{tenant_id}/{endpoint_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "get_api_v1_open_tenant_id_endpoint_key",
+        "summary": "GET /api/v1/open/{tenant_id}/{endpoint_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "put_api_v1_open_tenant_id_endpoint_key",
+        "summary": "PUT /api/v1/open/{tenant_id}/{endpoint_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "delete_api_v1_open_tenant_id_endpoint_key",
+        "summary": "DELETE /api/v1/open/{tenant_id}/{endpoint_key}",
+        "description": "与应用注册路由保持一致的接口契约。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "请求成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/settings": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getTelegramSettings",
+        "summary": "查看 Telegram 通知配置",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "putTelegramSettings",
+        "summary": "保存 Telegram 通知配置",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "保存成功"
+          },
+          "400": {
+            "description": "参数不合法"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/rules": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getTelegramRules",
+        "summary": "查看 Telegram 操作通知规则",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "putTelegramRules",
+        "summary": "保存 Telegram 操作通知规则",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "保存成功"
+          },
+          "400": {
+            "description": "参数不合法"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/logs": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "getTelegramLogs",
+        "summary": "查看 Telegram 投递记录",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/test": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "operationId": "postTelegramTest",
+        "summary": "发送 Telegram 测试通知",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "保存成功"
+          },
+          "400": {
+            "description": "参数不合法"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/users/login-locks": {
+      "get": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "listLoginLocks",
+        "summary": "超级管理员查看临时登录锁定账户",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前仍处于临时登录锁定的账户"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/login-unlock": {
+      "post": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "unlockLoginLock",
+        "summary": "超级管理员解除临时登录锁定",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "临时登录锁定已解除"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "404": {
+            "description": "用户不存在"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        }
+      }
+    },
+    "/api/v1/users/login-ip-unlock": {
+      "post": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "unlockLoginIPLock",
+        "summary": "超级管理员解除来源 IP 的临时登录锁定",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "来源临时登录锁定已解除"
+          },
+          "400": {
+            "description": "来源地址不合法"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "无权限"
+          },
+          "404": {
+            "description": "来源锁定不存在"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        }
       }
     }
   },

@@ -93,6 +93,16 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_telegram_settings_updated_at ON telegram_settings;
+CREATE TRIGGER trg_telegram_settings_updated_at
+    BEFORE UPDATE ON telegram_settings
+    FOR EACH ROW EXECUTE FUNCTION aggrelay_set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_telegram_notify_rules_updated_at ON telegram_notify_rules;
+CREATE TRIGGER trg_telegram_notify_rules_updated_at
+    BEFORE UPDATE ON telegram_notify_rules
+    FOR EACH ROW EXECUTE FUNCTION aggrelay_set_updated_at();
+
 COMMIT;
 
 -- ----------------------------------------------------------------------------

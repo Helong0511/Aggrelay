@@ -149,6 +149,13 @@ api.interceptors.response.use(
 
     switch (classified.kind) {
       case ErrorKind.UNAUTHENTICATED: {
+        const url = String(err.config?.url || '')
+        const loginAttempt = url.includes('/api/v1/auth/login') || url.includes('/api/v1/auth/mfa/challenge')
+        // 登录接口本身返回 401 时，当前就在登录页，仍要把失败原因提示出来。
+        if (loginAttempt) {
+          notify.error(classified.message)
+          break
+        }
         // 401 — 自动登出 + 跳转
         if (router.currentRoute.value.path !== '/login') {
           const auth = useAuthStore()

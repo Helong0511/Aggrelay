@@ -35,6 +35,7 @@ type RegistrationUserStore interface {
 	FindByUsername(ctx context.Context, tenantID, username string) (*user.User, error)
 	FindByID(ctx context.Context, tenantID, id string) (*user.User, error)
 	Disable(ctx context.Context, tenantID, id string) error
+	ClosedIdentityTaken(ctx context.Context, tenantID, username, email string) (bool, error)
 }
 
 // RoleGranter 抽象审批通过后的角色绑定。
@@ -128,6 +129,16 @@ func (h *RegistrationHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
 		return
 	}
+	closedTaken, err := h.users.ClosedIdentityTaken(r.Context(), tenantID, username, email)
+	if err != nil {
+		logx.WithContext(r.Context()).Errorf("注册查询已注销账户失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+		return
+	}
+	if closedTaken {
+		writeError(w, http.StatusConflict, "registration_unavailable", "暂时无法接受该注册申请")
+		return
+	}
 
 	hash, err := auth.HashPassword(req.Password)
 	if err != nil {
@@ -212,6 +223,11 @@ func (h *RegistrationHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "status 取值不合法")
 		return
 	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(query) > 128 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "查询内容不能超过 128 字")
+		return
+	}
 	fp := listCursorFingerprint("registrations", claims.TenantID, claims.UserID, listQueryFilters(r)...)
 	if err := assertListCursorBinding(r, fp); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "分页游标与当前查询条件不匹配")
@@ -237,6 +253,7 @@ func (h *RegistrationHandler) List(w http.ResponseWriter, r *http.Request) {
 		Limit:   limit,
 		After:   after,
 		AfterID: afterID,
+		Query:   query,
 	})
 	if err != nil {
 		logx.WithContext(r.Context()).Errorf("查询注册申请失败: %v", err)
@@ -328,6 +345,8 @@ func (h *RegistrationHandler) Approve(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "注册申请不存在")
 		case errors.Is(err, registration.ErrNotPending):
 			writeError(w, http.StatusConflict, "registration_not_pending", "该申请已被处理")
+		case errors.Is(err, registration.ErrClosedIdentity):
+			writeError(w, http.StatusConflict, "closed_identity", "该用户名或邮箱属于已注销账户，不能再次注册")
 		case errors.Is(err, registration.ErrUsernameTaken):
 			writeError(w, http.StatusConflict, "username_exists", "用户名已被占用，无法通过")
 		default:

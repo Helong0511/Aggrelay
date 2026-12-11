@@ -320,4 +320,25 @@ COMMENT ON INDEX user_status_logs_tenant_user_time_idx IS '按用户查生命周
 COMMENT ON INDEX user_status_logs_tenant_time_idx IS '租户内生命周期流水时间线';
 COMMENT ON INDEX users_frozen_until_idx IS '冻结到期自动解冻扫描';
 
+-- 来源：0032_resource_schedule.sql
+CREATE INDEX IF NOT EXISTS resource_schedule_logs_created_idx
+    ON resource_schedule_logs (created_at DESC);
+
+-- 来源：0034_telegram_notify.sql
+CREATE INDEX IF NOT EXISTS telegram_notify_rules_tenant_idx
+    ON telegram_notify_rules (tenant_id, event_key);
+
+CREATE INDEX IF NOT EXISTS telegram_delivery_logs_tenant_created_idx
+    ON telegram_delivery_logs (tenant_id, created_at DESC);
+
+COMMENT ON INDEX telegram_notify_rules_tenant_idx IS '按租户读取 Telegram 操作规则';
+COMMENT ON INDEX telegram_delivery_logs_tenant_created_idx IS '按租户查看最近 Telegram 投递';
+
+-- 来源：0036_login_ip_locks.sql
+CREATE INDEX IF NOT EXISTS login_ip_locks_tenant_until_idx
+    ON login_ip_locks (tenant_id, locked_until)
+    WHERE locked_until IS NOT NULL;
+
+COMMENT ON INDEX login_ip_locks_tenant_until_idx IS '按租户查看仍有效的来源登录锁定';
+
 COMMIT;

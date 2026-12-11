@@ -59,6 +59,7 @@ func systemConfigModule() module.Module {
 			Dependencies: []string{CodeUserCore}, Description: "租户普通系统配置",
 		},
 		permissions: []module.PermissionSpec{
+			{Object: "/api/v1/system/resource-schedule", Action: "GET", Code: "system:resource:read", Label: "资源调度查看"},
 			{Object: "/api/v1/system/settings", Action: "GET", Code: "system:config:read", Label: "系统设置查看"},
 			{Object: "/api/v1/system/settings", Action: "PUT", Code: "system:config:write", Label: "系统设置修改"},
 		},

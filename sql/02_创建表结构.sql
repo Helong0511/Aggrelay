@@ -716,6 +716,100 @@ CREATE TABLE IF NOT EXISTS api_endpoint_request_logs (
 -- ----------------------------------------------------------------------------
 -- 0027：用户生命周期状态变更流水（追加写，禁止 UPDATE/DELETE）
 -- ----------------------------------------------------------------------------
+-- ----------------------------------------------------------------------------
+-- 0032：资源动态匹配调度日志
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS resource_schedule_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    profile TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    trigger_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    before_alloc JSONB NOT NULL DEFAULT '{}'::jsonb,
+    after_alloc JSONB NOT NULL DEFAULT '{}'::jsonb,
+    applied JSONB NOT NULL DEFAULT '[]'::jsonb,
+    effect JSONB NOT NULL DEFAULT '{}'::jsonb,
+    rolled_back BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT resource_schedule_logs_profile_len CHECK (octet_length(profile) BETWEEN 1 AND 64),
+    CONSTRAINT resource_schedule_logs_direction_len CHECK (octet_length(direction) BETWEEN 1 AND 64),
+    CONSTRAINT resource_schedule_logs_reason_len CHECK (octet_length(reason) <= 500)
+);
+
+-- ----------------------------------------------------------------------------
+-- 0034：Telegram 操作通知配置、规则与投递记录
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS telegram_settings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    bot_token_enc BYTEA,
+    chat_id TEXT NOT NULL DEFAULT '',
+    api_base TEXT NOT NULL DEFAULT 'https://api.telegram.org',
+    parse_mode TEXT NOT NULL DEFAULT '',
+    message_thread_id TEXT NOT NULL DEFAULT '',
+    notify_login BOOLEAN NOT NULL DEFAULT true,
+    notify_user BOOLEAN NOT NULL DEFAULT true,
+    notify_authz BOOLEAN NOT NULL DEFAULT true,
+    notify_lifecycle BOOLEAN NOT NULL DEFAULT true,
+    notify_task BOOLEAN NOT NULL DEFAULT true,
+    notify_file BOOLEAN NOT NULL DEFAULT true,
+    notify_security BOOLEAN NOT NULL DEFAULT true,
+    notify_other BOOLEAN NOT NULL DEFAULT true,
+    include_success BOOLEAN NOT NULL DEFAULT true,
+    include_failure BOOLEAN NOT NULL DEFAULT true,
+    revision BIGINT NOT NULL DEFAULT 1,
+    updated_by UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT telegram_settings_tenant_uniq UNIQUE (tenant_id),
+    CONSTRAINT telegram_settings_chat_len CHECK (octet_length(chat_id) <= 64),
+    CONSTRAINT telegram_settings_api_len CHECK (octet_length(api_base) BETWEEN 8 AND 256),
+    CONSTRAINT telegram_settings_parse_check CHECK (parse_mode IN ('', 'HTML', 'Markdown', 'MarkdownV2')),
+    CONSTRAINT telegram_settings_thread_len CHECK (octet_length(message_thread_id) <= 32),
+    CONSTRAINT telegram_settings_revision_check CHECK (revision >= 1)
+);
+
+CREATE TABLE IF NOT EXISTS telegram_notify_rules (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    event_key TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT telegram_notify_rules_event_len CHECK (octet_length(event_key) BETWEEN 1 AND 128),
+    CONSTRAINT telegram_notify_rules_label_len CHECK (octet_length(label) <= 128),
+    CONSTRAINT telegram_notify_rules_uniq UNIQUE (tenant_id, event_key)
+);
+
+CREATE TABLE IF NOT EXISTS telegram_delivery_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    event_key TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'success',
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT telegram_delivery_logs_status_check CHECK (status IN ('success', 'failed', 'skipped')),
+    CONSTRAINT telegram_delivery_logs_event_len CHECK (octet_length(event_key) <= 128),
+    CONSTRAINT telegram_delivery_logs_detail_len CHECK (octet_length(detail) <= 500)
+);
+
+CREATE TABLE IF NOT EXISTS login_ip_locks (
+    tenant_id UUID NOT NULL,
+    client_ip INET NOT NULL,
+    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    PRIMARY KEY (tenant_id, client_ip),
+    CONSTRAINT login_ip_locks_failed_check CHECK (failed_login_attempts >= 0)
+);
+
+COMMENT ON TABLE login_ip_locks IS '不存在用户连续登录失败后的来源 IP 临时锁定';
+COMMENT ON COLUMN login_ip_locks.tenant_id IS '租户 UUID';
+COMMENT ON COLUMN login_ip_locks.client_ip IS '登录来源地址';
+COMMENT ON COLUMN login_ip_locks.failed_login_attempts IS '连续失败次数';
+COMMENT ON COLUMN login_ip_locks.locked_until IS '临时锁定截止时间';
+
 CREATE TABLE IF NOT EXISTS user_status_logs (
     id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL,
@@ -1122,6 +1216,47 @@ COMMENT ON COLUMN platform_releases.status IS '状态（草稿/已发布等）';
 COMMENT ON COLUMN platform_releases.created_at IS '创建时间';
 COMMENT ON COLUMN platform_releases.published_at IS '发布时间';
 COMMENT ON COLUMN platform_releases.created_by IS '创建人';
+
+COMMENT ON TABLE telegram_settings IS 'Telegram 通知配置：总开关默认开启，修改后按 revision 热更新';
+COMMENT ON COLUMN telegram_settings.id IS '配置 UUID';
+COMMENT ON COLUMN telegram_settings.tenant_id IS '租户 UUID';
+COMMENT ON COLUMN telegram_settings.enabled IS 'Telegram 通知总开关，默认开启';
+COMMENT ON COLUMN telegram_settings.bot_token_enc IS '机器人令牌密文，接口不回传明文';
+COMMENT ON COLUMN telegram_settings.chat_id IS '接收通知的会话或频道 ID';
+COMMENT ON COLUMN telegram_settings.api_base IS 'Telegram Bot API 根地址';
+COMMENT ON COLUMN telegram_settings.parse_mode IS '消息解析格式';
+COMMENT ON COLUMN telegram_settings.message_thread_id IS '论坛话题编号，可空';
+COMMENT ON COLUMN telegram_settings.notify_login IS '是否通知登录操作';
+COMMENT ON COLUMN telegram_settings.notify_user IS '是否通知用户操作';
+COMMENT ON COLUMN telegram_settings.notify_authz IS '是否通知授权操作';
+COMMENT ON COLUMN telegram_settings.notify_lifecycle IS '是否通知账户状态操作';
+COMMENT ON COLUMN telegram_settings.notify_task IS '是否通知任务操作';
+COMMENT ON COLUMN telegram_settings.notify_file IS '是否通知文件操作';
+COMMENT ON COLUMN telegram_settings.notify_security IS '是否通知安全相关操作';
+COMMENT ON COLUMN telegram_settings.notify_other IS '是否通知其他操作';
+COMMENT ON COLUMN telegram_settings.include_success IS '是否通知成功操作';
+COMMENT ON COLUMN telegram_settings.include_failure IS '是否通知失败操作';
+COMMENT ON COLUMN telegram_settings.revision IS '配置版本号，供热更新比对';
+COMMENT ON COLUMN telegram_settings.updated_by IS '最近修改人';
+COMMENT ON COLUMN telegram_settings.created_at IS '创建时间';
+COMMENT ON COLUMN telegram_settings.updated_at IS '更新时间';
+
+COMMENT ON TABLE telegram_notify_rules IS 'Telegram 按操作动作控制是否发送通知';
+COMMENT ON COLUMN telegram_notify_rules.id IS '规则 UUID';
+COMMENT ON COLUMN telegram_notify_rules.tenant_id IS '租户 UUID';
+COMMENT ON COLUMN telegram_notify_rules.event_key IS '审计动作编码';
+COMMENT ON COLUMN telegram_notify_rules.label IS '操作显示名';
+COMMENT ON COLUMN telegram_notify_rules.enabled IS '该操作是否发送通知';
+COMMENT ON COLUMN telegram_notify_rules.created_at IS '创建时间';
+COMMENT ON COLUMN telegram_notify_rules.updated_at IS '更新时间';
+
+COMMENT ON TABLE telegram_delivery_logs IS 'Telegram 通知投递记录';
+COMMENT ON COLUMN telegram_delivery_logs.id IS '投递记录 UUID';
+COMMENT ON COLUMN telegram_delivery_logs.tenant_id IS '租户 UUID';
+COMMENT ON COLUMN telegram_delivery_logs.event_key IS '触发通知的动作';
+COMMENT ON COLUMN telegram_delivery_logs.status IS '投递状态';
+COMMENT ON COLUMN telegram_delivery_logs.detail IS '投递结果说明';
+COMMENT ON COLUMN telegram_delivery_logs.created_at IS '创建时间';
 
 COMMENT ON TABLE platform_release_items IS '生产版本钉选的模块精确版本';
 COMMENT ON COLUMN platform_release_items.release_code IS '所属发布编码';

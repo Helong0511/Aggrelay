@@ -138,6 +138,7 @@ import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('/api/v1/tasks', 'POST'))
+const canApprove = computed(() => auth.can('/api/v1/tasks/approve', 'POST'))
 const canReadUsers = computed(() => auth.can('/api/v1/users', 'GET'))
 
 const loading = ref(false)
@@ -181,7 +182,7 @@ function canReceipt(row) {
   return canWrite.value && row.assignee_user_id === meId() && (row.status === 'pending' || row.status === 'rejected')
 }
 function canReview(row) {
-  return canWrite.value && row.creator_user_id === meId() && row.status === 'submitted'
+  return canApprove.value && row.creator_user_id === meId() && row.status === 'submitted'
 }
 function canCancel(row) {
   return canWrite.value && row.creator_user_id === meId() && (row.status === 'pending' || row.status === 'submitted')

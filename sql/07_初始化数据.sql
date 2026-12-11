@@ -84,6 +84,7 @@ VALUES
     ('/api/v1/files',              'DELETE', 'files',             '文件删除',     '逻辑删除文件元数据',                   false, 113),
     ('/api/v1/tasks',              'GET',    'tasks',             '任务查看',     '查看任务与回执',                       false, 210),
     ('/api/v1/tasks',              'POST',   'tasks',             '任务操作',     '创建、回执、验收、驳回与取消任务',      false, 211),
+    ('/api/v1/tasks/approve',      'POST',   'tasks',             '任务审批',     '验收或驳回已提交的任务',               true,  212),
     ('/api/v1/notifications',      'GET',    'notifications',     '通知查看',     '查看个人通知',                         false, 310),
     ('/api/v1/notifications',      'POST',   'notifications',     '通知已读',     '标记通知为已读',                       false, 311),
     ('/api/v1/users',              'GET',    'users',             '用户列表',     '查看租户内用户',                       false, 410),
@@ -147,6 +148,7 @@ VALUES
     ('/api/v1/scheduler/jobs',  'POST', 'system', '定时任务变更', '创建、启停或触发定时任务', true, 730, 'system:scheduler:manage'),
     ('/api/v1/scheduler/jobs',  'PUT',  'system', '定时任务更新', '更新定时任务定义', true, 740, 'system:scheduler:update'),
     ('/api/v1/scheduler/jobs',  'DELETE', 'system', '定时任务删除', '删除定时任务定义（执行记录级联删除）', true, 745, 'system:scheduler:delete'),
+    ('/api/v1/system/resource-schedule', 'GET', 'system', '资源调度查看', '查看实时资源负载、当前倾斜配额与调度日志', false, 715, 'system:resource:read'),
     ('/api/v1/open-api/endpoints', 'GET',  'platform', '开放 API 查看', '查看临时/开放 API 定义', false, 800, 'system:openapi:list'),
     ('/api/v1/open-api/endpoints', 'POST', 'platform', '开放 API 创建', '创建开放 API 定义', true, 810, 'system:openapi:create'),
     ('/api/v1/open-api/endpoints', 'PUT',  'platform', '开放 API 更新', '更新或启停开放 API', true, 820, 'system:openapi:update'),
@@ -173,6 +175,24 @@ VALUES
      '确认完成账户注销（极高风险）', true, 857, 'system:user:lifecycle:close_confirm'),
     ('/api/v1/user-lifecycle/restore-closed', 'POST', 'userLifecycle', '恢复已注销账户',
      '受控恢复已注销账户（极高风险）', true, 858, 'system:user:lifecycle:restore_closed')
+ON CONFLICT (object, action) DO NOTHING;
+
+INSERT INTO permission_catalog (object, action, module, label, description, is_sensitive, sort_order, code)
+VALUES
+    ('/api/v1/users/login-locks', 'GET', 'users', '临时登录锁定查看',
+     '查看因登录失败被暂时锁定的账户', false, 120, 'users:login-lock:read'),
+    ('/api/v1/users/login-unlock', 'POST', 'users', '解除临时登录锁定',
+     '超级管理员解除账户的临时登录锁定', true, 121, 'users:login-lock:unlock')
+ON CONFLICT (object, action) DO NOTHING;
+
+INSERT INTO permission_catalog (object, action, module, label, description, is_sensitive, sort_order, code)
+VALUES
+    ('/api/v1/telegram/settings', 'GET', 'telegram', 'Telegram 通知查看',
+     '查看 Telegram 通知开关、配置与投递记录', false, 860, 'telegram:settings:read'),
+    ('/api/v1/telegram/settings', 'PUT', 'telegram', 'Telegram 通知修改',
+     '修改 Telegram 通知总开关与热更新配置', true, 861, 'telegram:settings:write'),
+    ('/api/v1/telegram/test', 'POST', 'telegram', 'Telegram 通知测试',
+     '发送一条 Telegram 测试通知', true, 862, 'telegram:test:send')
 ON CONFLICT (object, action) DO NOTHING;
 
 -- ----------------------------------------------------------------------------
@@ -334,6 +354,20 @@ SELECT 'p', 'admin', t.id::text, '/api/v1/platform/modules', 'GET'
 FROM tenants t
 ON CONFLICT DO NOTHING;
 
+-- 超级管理员查看并解除临时登录锁定。
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, v.obj, v.act
+FROM tenants t
+CROSS JOIN (VALUES
+    ('/api/v1/users/login-locks', 'GET'),
+    ('/api/v1/users/login-unlock', 'POST')
+) AS v(obj, act)
+WHERE EXISTS (
+    SELECT 1 FROM permission_catalog pc
+    WHERE pc.object = v.obj AND pc.action = v.act
+)
+ON CONFLICT DO NOTHING;
+
 -- [8/10] 超级管理员：安全凭据查看 / 重置 / 清除（对应 0024，仅 admin）
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
 SELECT 'p', 'admin', t.id::text, v.obj, v.act
@@ -418,7 +452,7 @@ WHERE NOT EXISTS (
 )
 ON CONFLICT DO NOTHING;
 
--- [13/15] 定时任务删除权限（0031）
+-- [13/16] 定时任务删除权限（0031）
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
 SELECT 'p', 'admin', t.id::text, '/api/v1/scheduler/jobs', 'DELETE'
 FROM tenants t
@@ -429,7 +463,42 @@ WHERE NOT EXISTS (
 )
 ON CONFLICT DO NOTHING;
 
--- [14/15] 用户生命周期：admin 全量（0027）
+-- [15/17] 任务审批权限（0033）：已有任务操作权限的角色同步获得审批
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', src.v0, src.v1, '/api/v1/tasks/approve', 'POST'
+FROM casbin_rule src
+WHERE src.ptype = 'p'
+  AND src.v2 = '/api/v1/tasks'
+  AND src.v3 = 'POST'
+  AND NOT EXISTS (
+      SELECT 1 FROM casbin_rule c
+      WHERE c.ptype = 'p' AND c.v0 = src.v0 AND c.v1 = src.v1
+        AND c.v2 = '/api/v1/tasks/approve' AND c.v3 = 'POST'
+  )
+ON CONFLICT DO NOTHING;
+
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, '/api/v1/tasks/approve', 'POST'
+FROM tenants t
+WHERE NOT EXISTS (
+    SELECT 1 FROM casbin_rule c
+    WHERE c.ptype = 'p' AND c.v0 = 'admin' AND c.v1 = t.id::text
+      AND c.v2 = '/api/v1/tasks/approve' AND c.v3 = 'POST'
+)
+ON CONFLICT DO NOTHING;
+
+-- [14/16] 资源调度查看权限（0032）
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, '/api/v1/system/resource-schedule', 'GET'
+FROM tenants t
+WHERE NOT EXISTS (
+    SELECT 1 FROM casbin_rule c
+    WHERE c.ptype = 'p' AND c.v0 = 'admin' AND c.v1 = t.id::text
+      AND c.v2 = '/api/v1/system/resource-schedule' AND c.v3 = 'GET'
+)
+ON CONFLICT DO NOTHING;
+
+-- [15/16] 用户生命周期：admin 全量（0027）
 INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
 SELECT 'p', 'admin', t.id::text, v.obj, v.act
 FROM tenants t
@@ -466,6 +535,21 @@ WHERE EXISTS (
 )
 ON CONFLICT DO NOTHING;
 
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, v.obj, v.act
+FROM tenants t
+CROSS JOIN (VALUES
+    ('/api/v1/telegram/settings', 'GET'),
+    ('/api/v1/telegram/settings', 'PUT'),
+    ('/api/v1/telegram/test', 'POST')
+) AS v(obj, act)
+WHERE NOT EXISTS (
+    SELECT 1 FROM casbin_rule c
+    WHERE c.ptype = 'p' AND c.v0 = 'admin' AND c.v1 = t.id::text
+      AND c.v2 = v.obj AND c.v3 = v.act
+)
+ON CONFLICT DO NOTHING;
+
 -- ----------------------------------------------------------------------------
 -- 5. 内置定时任务（0026 + 0028）
 -- ----------------------------------------------------------------------------
@@ -496,7 +580,8 @@ INSERT INTO platform_modules (code, name, description, latest_version, feature_k
     ('task.center', '任务中心', '任务派发与回执', '1.0.0', 'tasks', FALSE),
     ('event.center', '事件中心', 'Outbox 事件', '1.0.0', 'events', FALSE),
     ('webhook.center', 'Webhook', '外部回调接入', '1.0.0', 'webhooks', FALSE),
-    ('notify.center', '通知中心', '站内通知', '1.0.0', 'notifications', FALSE)
+    ('notify.center', '通知中心', '站内通知', '1.0.0', 'notifications', FALSE),
+    ('notify.telegram', 'Telegram 通知', '将后台操作推送到 Telegram，配置可热更新', '1.0.0', '', FALSE)
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO platform_module_dependencies (module_code, depends_on_code) VALUES
@@ -509,7 +594,8 @@ INSERT INTO platform_module_dependencies (module_code, depends_on_code) VALUES
     ('task.center', 'user.core'),
     ('event.center', 'user.core'),
     ('webhook.center', 'event.center'),
-    ('notify.center', 'event.center')
+    ('notify.center', 'event.center'),
+    ('notify.telegram', 'user.core')
 ON CONFLICT DO NOTHING;
 
 COMMIT;

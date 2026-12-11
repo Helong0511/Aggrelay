@@ -18,6 +18,10 @@ export const NAV_ITEMS = [
     permission: { object: '/api/v1/users', action: 'GET' }
   },
   {
+    path: '/access', labelKey: 'accessSecurity', icon: 'Lock', group: 'groupSystem', component: 'AccessSecurity', order: 21,
+    permission: { object: '/api/v1/users', action: 'GET' }
+  },
+  {
     path: '/roles', labelKey: 'roles', icon: 'UserFilled', group: 'groupSystem', component: 'Roles', order: 30,
     permission: { object: '/api/v1/roles', action: 'GET' }
   },
@@ -32,6 +36,14 @@ export const NAV_ITEMS = [
   {
     path: '/scheduler', labelKey: 'scheduledTasks', icon: 'Timer', group: 'groupSystem', component: 'Scheduler', order: 60,
     permission: { object: '/api/v1/scheduler/jobs', action: 'GET' }
+  },
+  {
+    path: '/resource-schedule', labelKey: 'resourceSchedule', icon: 'Odometer', group: 'groupSystem', component: 'ResourceSchedule', order: 65,
+    permission: { object: '/api/v1/system/resource-schedule', action: 'GET' }
+  },
+  {
+    path: '/telegram', labelKey: 'telegramNotify', icon: 'Promotion', group: 'groupSystem', component: 'TelegramNotify', order: 66,
+    permission: { object: '/api/v1/telegram/settings', action: 'GET' }
   },
   {
     path: '/audit', labelKey: 'auditLogs', icon: 'Document', group: 'groupSystem', component: 'Audit', order: 70,
