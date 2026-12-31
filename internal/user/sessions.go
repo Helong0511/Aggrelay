@@ -190,7 +190,7 @@ func (s *SessionStore) ListByUser(ctx context.Context, tenantID, userID string, 
 
 const presenceQuery = `SELECT user_id::text, last_seen_at, COALESCE(client_ip::text, '')
 FROM user_sessions
-WHERE tenant_id = $1::uuid AND user_id = ANY(unnest($2::text[])::uuid[])
+WHERE tenant_id = $1::uuid AND user_id::text = ANY($2::text[])
   AND revoked_at IS NULL AND expires_at > now() AND last_seen_at >= $3::timestamptz
 ORDER BY last_seen_at DESC`
 
