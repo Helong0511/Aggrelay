@@ -145,6 +145,21 @@ test("LP-09 双平台部署文档均声明各自日志根与分类目录", async
   }
 });
 
+test("LP-11 错误日志请求快照必须脱敏凭据头", async () => {
+  const redact = await read("internal/httpx/redact.go");
+  assert.match(redact, /func RedactSensitiveHeaders\(/);
+  assert.match(redact, /defer redactHeaders\(r\)/, "panic 路径也必须脱敏");
+  for (const h of ["Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "X-Auth-Token"]) {
+    assert.match(redact, new RegExp(`"${h}"`), `敏感头 ${h} 必须在脱敏清单内`);
+  }
+  const { appSources } = await import("./_app-sources.mjs");
+  const app = await appSources();
+  const useRedact = app.indexOf("server.Use(httpx.RedactSensitiveHeaders)");
+  const useRequestID = app.indexOf("server.Use(httpx.RequestID)");
+  assert.ok(useRedact >= 0, "装配层必须注册请求头脱敏中间件");
+  assert.ok(useRedact < useRequestID, "脱敏中间件必须是 server.Use 链的第一项");
+});
+
 test("LP-10 Go 源码不得硬编码相对或跨平台的日志目录", async () => {
   const { execFileSync } = await import("node:child_process");
   const files = execFileSync("git", ["-C", root, "ls-files", "cmd", "internal"], { encoding: "utf8" })

@@ -555,6 +555,8 @@ func (s *startup) finish() (*App, error) {
 	routes, streamRoutes, moduleGate := s.assembleRoutes()
 
 	server := rest.MustNewServer(cfg.RestConf)
+	// 必须最先注册：go-zero LogHandler 在 5xx 时 dump 完整请求，需由其内层在收尾时脱敏凭据头。
+	server.Use(httpx.RedactSensitiveHeaders)
 	server.Use(httpx.RequestID)
 	// W3C Trace Context：复用合法上游 trace-id 并回写 traceparent，供跨服务排障关联。
 	server.Use(httpx.TraceContextMiddleware)
