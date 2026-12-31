@@ -341,4 +341,15 @@ CREATE INDEX IF NOT EXISTS login_ip_locks_tenant_until_idx
 
 COMMENT ON INDEX login_ip_locks_tenant_until_idx IS '按租户查看仍有效的来源登录锁定';
 
+-- 来源：0037_user_presence_and_deletion.sql
+CREATE INDEX IF NOT EXISTS user_sessions_tenant_user_active_idx
+    ON user_sessions (tenant_id, user_id, last_seen_at DESC)
+    WHERE revoked_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS user_sessions_tenant_expires_idx
+    ON user_sessions (tenant_id, expires_at);
+
+COMMENT ON INDEX user_sessions_tenant_user_active_idx IS '按租户与用户查看活跃会话及在线状态';
+COMMENT ON INDEX user_sessions_tenant_expires_idx IS '按租户清理过期登录会话';
+
 COMMIT;

@@ -40,7 +40,8 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0033_task_approve_permission', '410502d27348bdd3e03468172d2a8f05e9e7153754dbf3f8d054019ddef0a444'),
     ('0034_telegram_notify', '9f6287f0818eae59ae45acc5e66fce11369e5ea105f14794cbfdabbffd96c90c'),
     ('0035_login_lock_admin', '8fbbeb38126123e63c2f628f6f58fbea26c651501c4e025b31279e788fe0cfcd'),
-    ('0036_login_ip_locks', '9d9c113a0ae81067c2f75ccca1414cbe31e5699ef2297e6bac4f6ad95f44f6fa')
+    ('0036_login_ip_locks', '9d9c113a0ae81067c2f75ccca1414cbe31e5699ef2297e6bac4f6ad95f44f6fa'),
+    ('0037_user_presence_and_deletion', 'a82656c1838564c4ed0704526c3255406399bae57c3e05c5d0a56b4476c945be')
 ON CONFLICT (version) DO NOTHING;
 
 COMMIT;

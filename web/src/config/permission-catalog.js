@@ -68,6 +68,10 @@ export const PERMISSION_CATALOG = [
   { object: '/api/v1/user-lifecycle/close', group: 'userLifecycle', actions: ['POST'], settings: true },
   { object: '/api/v1/user-lifecycle/close-confirm', group: 'userLifecycle', actions: ['POST'], settings: true },
   { object: '/api/v1/user-lifecycle/restore-closed', group: 'userLifecycle', actions: ['POST'], settings: true },
+  { object: '/api/v1/users/sessions', group: 'users', actions: ['GET'], settings: true },
+  { object: '/api/v1/users/force-logout', group: 'users', actions: ['POST'], settings: true },
+  { object: '/api/v1/users/delete-preview', group: 'users', actions: ['GET'], settings: true },
+  { object: '/api/v1/users/delete', group: 'users', actions: ['DELETE'], settings: true },
   { object: '/api/v1/telegram/settings', group: 'system', actions: ['GET', 'PUT'] },
   { object: '/api/v1/telegram/test', group: 'system', actions: ['POST'] }
 ]

@@ -25,6 +25,8 @@ export const PERMISSION_MODULES = [
         ['/api/v1/user-security', 'GET'],
         ['/api/v1/user-external-identities', 'GET'],
         ['/api/v1/users/login-locks', 'GET'],
+        ['/api/v1/users/sessions', 'GET'],
+        ['/api/v1/users/delete-preview', 'GET'],
         ['/api/v1/user-lifecycle', 'GET']
       ],
       create: [['/api/v1/users', 'POST']],
@@ -32,6 +34,7 @@ export const PERMISSION_MODULES = [
         ['/api/v1/users', 'PUT'],
         ['/api/v1/users', 'POST'],
         ['/api/v1/users/login-unlock', 'POST'],
+        ['/api/v1/users/force-logout', 'POST'],
         ['/api/v1/authz/roles', 'POST'],
         ['/api/v1/authz/roles', 'PUT'],
         ['/api/v1/authz/roles', 'DELETE'],
@@ -51,7 +54,8 @@ export const PERMISSION_MODULES = [
       delete: [
         ['/api/v1/user-mfa', 'DELETE'],
         ['/api/v1/user-security', 'DELETE'],
-        ['/api/v1/user-external-identities', 'DELETE']
+        ['/api/v1/user-external-identities', 'DELETE'],
+        ['/api/v1/users/delete', 'DELETE']
       ],
       approve: [
         ['/api/v1/user-lifecycle/close-confirm', 'POST'],

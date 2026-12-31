@@ -182,7 +182,15 @@ VALUES
     ('/api/v1/users/login-locks', 'GET', 'users', '临时登录锁定查看',
      '查看因登录失败被暂时锁定的账户', false, 120, 'users:login-lock:read'),
     ('/api/v1/users/login-unlock', 'POST', 'users', '解除临时登录锁定',
-     '超级管理员解除账户的临时登录锁定', true, 121, 'users:login-lock:unlock')
+     '超级管理员解除账户的临时登录锁定', true, 121, 'users:login-lock:unlock'),
+    ('/api/v1/users/sessions', 'GET', 'users', '在线会话查看',
+     '查看指定用户的在线状态与活跃会话', false, 122, 'users:session:read'),
+    ('/api/v1/users/force-logout', 'POST', 'users', '强制用户下线',
+     '超级管理员立即吊销目标用户全部登录会话', true, 123, 'users:session:force-logout'),
+    ('/api/v1/users/delete-preview', 'GET', 'users', '删除影响预览',
+     '预览彻底删除用户将清理的关联数据量', false, 124, 'users:delete:preview'),
+    ('/api/v1/users/delete', 'DELETE', 'users', '彻底删除用户',
+     '超级管理员物理删除用户及其全部关联业务数据（极高风险）', true, 125, 'users:delete')
 ON CONFLICT (object, action) DO NOTHING;
 
 INSERT INTO permission_catalog (object, action, module, label, description, is_sensitive, sort_order, code)
@@ -542,6 +550,23 @@ CROSS JOIN (VALUES
     ('/api/v1/telegram/settings', 'GET'),
     ('/api/v1/telegram/settings', 'PUT'),
     ('/api/v1/telegram/test', 'POST')
+) AS v(obj, act)
+WHERE NOT EXISTS (
+    SELECT 1 FROM casbin_rule c
+    WHERE c.ptype = 'p' AND c.v0 = 'admin' AND c.v1 = t.id::text
+      AND c.v2 = v.obj AND c.v3 = v.act
+)
+ON CONFLICT DO NOTHING;
+
+-- 超级管理员在线会话查看、强制下线、彻底删除用户（对应 0037）。
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3)
+SELECT 'p', 'admin', t.id::text, v.obj, v.act
+FROM tenants t
+CROSS JOIN (VALUES
+    ('/api/v1/users/sessions', 'GET'),
+    ('/api/v1/users/force-logout', 'POST'),
+    ('/api/v1/users/delete-preview', 'GET'),
+    ('/api/v1/users/delete', 'DELETE')
 ) AS v(obj, act)
 WHERE NOT EXISTS (
     SELECT 1 FROM casbin_rule c

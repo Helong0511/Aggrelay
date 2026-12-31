@@ -111,21 +111,37 @@
                   <span v-else class="muted small">{{ $t('未分配') }}</span>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('状态')" width="140">
+              <el-table-column :label="$t('账户状态')" width="140">
                 <template #default="{ row }">
                   <el-tag size="small" :type="statusTagType(row.status)" effect="light">{{ statusLabel(row.status) }}</el-tag>
                   <el-tag v-if="row.login_locked" size="small" type="warning" effect="light" class="me-tag">{{ $t('临时锁定') }}</el-tag>
                 </template>
               </el-table-column>
+              <el-table-column :label="$t('在线状态')" width="170">
+                <template #default="{ row }">
+                  <span class="presence-line">
+                    <span :class="row.online ? 'presence-dot online' : 'presence-dot offline'" />
+                    <span>{{ row.online ? $t('在线') : $t('离线') }}</span>
+                    <span v-if="row.presence?.session_count" class="small muted">
+                      {{ row.presence.session_count }} {{ $t('个会话') }}
+                    </span>
+                  </span>
+                  <div v-if="row.presence?.last_seen_at" class="small muted">{{ fmt(row.presence.last_seen_at) }}</div>
+                </template>
+              </el-table-column>
               <el-table-column :label="$t('创建时间')" width="180">
                 <template #default="{ row }">{{ fmt(row.created_at) }}</template>
               </el-table-column>
-              <el-table-column :label="$t('操作')" width="210" fixed="right">
+              <el-table-column :label="$t('操作')" width="320" fixed="right">
                 <template #default="{ row }">
                   <el-button link type="primary" size="small" @click="openDetail(row)">{{ $t('详情与设置') }}</el-button>
                   <template v-if="canManage && row.id !== auth.user?.user_id">
                     <el-button link type="primary" size="small" @click="openBind(row)">{{ $t('分配角色') }}</el-button>
                     <el-button v-if="rolesOf(row.id).length" link type="danger" size="small" @click="unbind(row)">{{ $t('移除角色') }}</el-button>
+                  </template>
+                  <template v-if="isSuperAdmin && row.id !== auth.user?.user_id && row.status !== 'closed'">
+                    <el-button link type="warning" size="small" @click="openForceLogout(row)">{{ $t('强制下线') }}</el-button>
+                    <el-button link type="danger" size="small" @click="openDelete(row)">{{ $t('删除用户') }}</el-button>
                   </template>
                 </template>
               </el-table-column>
@@ -272,6 +288,12 @@
           <div class="detail-row"><span>{{ $t('密码修改时间') }}</span><span>{{ fmt(detailUser.password_changed_at) || '—' }}</span></div>
           <div class="detail-row"><span>{{ $t('登录失败次数') }}</span><span>{{ detailUser.failed_login_attempts ?? 0 }}</span></div>
           <div v-if="detailLoginLocked" class="detail-row"><span>{{ $t('临时登录锁定至') }}</span><span>{{ fmt(detailLockedUntil) }}</span></div>
+          <div class="detail-row"><span>{{ $t('在线状态') }}</span>
+            <span>{{ detailUser.online ? $t('在线') : $t('离线') }}
+              <span v-if="detailUser.presence?.last_seen_at" class="small muted"> · {{ fmt(detailUser.presence.last_seen_at) }}</span>
+            </span>
+          </div>
+          <div class="detail-row"><span>{{ $t('安全纪元') }}</span><span>{{ detailUser.security_epoch ?? '—' }}</span></div>
           <div class="detail-row"><span>{{ $t('租户 ID') }}</span><code>{{ auth.tenantId || '—' }}</code></div>
         </div>
 
@@ -349,6 +371,54 @@
       <template #footer>
         <el-button @click="resetVisible = false">{{ $t('取消') }}</el-button>
         <el-button type="primary" :loading="resetting" @click="submitReset">{{ $t('确定') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 超级管理员强制下线 -->
+    <el-dialog v-model="forceLogoutVisible" :title="$t('强制用户下线')" width="480px" :close-on-click-modal="false">
+      <el-form label-position="top">
+        <el-form-item :label="$t('目标用户')">
+          <el-input :model-value="forceLogoutTarget?.username || ''" disabled />
+        </el-form-item>
+        <el-form-item :label="$t('操作原因')" required>
+          <el-input v-model="forceLogoutReason" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        </el-form-item>
+        <p class="hint">{{ $t('强制下线将立即吊销该用户全部登录会话与开放 API 密钥，原有令牌即时失效，账户本身仍保留。') }}</p>
+      </el-form>
+      <template #footer>
+        <el-button @click="forceLogoutVisible = false">{{ $t('取消') }}</el-button>
+        <el-button type="warning" :loading="forceLoggingOut" @click="submitForceLogout">{{ $t('确认强制下线') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 超级管理员彻底删除用户及全部关联数据 -->
+    <el-dialog v-model="deleteVisible" :title="$t('彻底删除用户')" width="560px" :close-on-click-modal="false">
+      <div v-loading="deletePreviewLoading">
+        <p class="hint danger-text">{{ $t('此操作不可撤销：将物理删除该用户及其全部关联业务数据，且无法恢复。') }}</p>
+        <el-form label-position="top">
+          <el-form-item :label="$t('目标用户')">
+            <el-input :model-value="deleteTarget?.username || ''" disabled />
+          </el-form-item>
+          <div v-if="deletePreview" class="delete-preview">
+            <div class="detail-title">{{ $t('将清理的关联数据') }}</div>
+            <div class="preview-grid">
+              <div v-for="(count, key) in deletePreview.counts" :key="key" class="preview-row">
+                <span>{{ key }}</span><b>{{ count }}</b>
+              </div>
+            </div>
+            <p class="hint">{{ $t('不可篡改审计流水保留') }}：{{ (deletePreview.preserved || []).join(', ') }}</p>
+          </div>
+          <el-form-item :label="$t('删除原因')" required>
+            <el-input v-model="deleteReason" type="textarea" :rows="3" maxlength="500" show-word-limit />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="deleteConfirm">{{ $t('我已了解上述影响，确认彻底删除该用户及其全部关联数据') }}</el-checkbox>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="deleteVisible = false">{{ $t('取消') }}</el-button>
+        <el-button type="danger" :loading="deleting" @click="submitDelete">{{ $t('确认彻底删除') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -437,6 +507,17 @@ const activityError = ref('')
 const resetVisible = ref(false)
 const resetting = ref(false)
 const resetPassword = ref('')
+const forceLogoutVisible = ref(false)
+const forceLoggingOut = ref(false)
+const forceLogoutTarget = ref(null)
+const forceLogoutReason = ref('')
+const deleteVisible = ref(false)
+const deleting = ref(false)
+const deleteTarget = ref(null)
+const deleteReason = ref('')
+const deleteConfirm = ref(false)
+const deletePreview = ref(null)
+const deletePreviewLoading = ref(false)
 
 const userHasPrev = computed(() => userPageCursors.value.length > 1)
 const userHasNext = computed(() => !!userNextCursor.value)
@@ -850,6 +931,79 @@ async function submitReject() {
   } finally { rejecting.value = false }
 }
 
+function openForceLogout(row) {
+  forceLogoutTarget.value = row
+  forceLogoutReason.value = ''
+  forceLogoutVisible.value = true
+}
+
+async function submitForceLogout() {
+  const reason = forceLogoutReason.value.trim()
+  if (reason.length < 4) {
+    notify.warning(t('操作原因至少 4 个字符'))
+    return
+  }
+  const ok = await notify.confirm(
+    t('确认强制「{p0}」下线？其全部登录会话将立即失效。', { p0: forceLogoutTarget.value.username }),
+    t('强制用户下线'), { type: 'warning' }
+  )
+  if (!ok) return
+  forceLoggingOut.value = true
+  try {
+    const res = await api.post(`/api/v1/users/${forceLogoutTarget.value.id}/force-logout`, { reason })
+    forceLogoutVisible.value = false
+    notify.success(t('已强制用户下线，撤销 {p0} 个会话', { p0: res.revoked_sessions ?? 0 }))
+    reloadUsers()
+    if (detailVisible.value && detailUser.value?.id === forceLogoutTarget.value.id) openDetail(forceLogoutTarget.value)
+  } catch {
+    // request.js 已统一提示
+  } finally { forceLoggingOut.value = false }
+}
+
+async function openDelete(row) {
+  deleteTarget.value = row
+  deleteReason.value = ''
+  deleteConfirm.value = false
+  deletePreview.value = null
+  deleteVisible.value = true
+  deletePreviewLoading.value = true
+  try {
+    deletePreview.value = await api.get(`/api/v1/users/${row.id}/delete-preview`)
+  } catch {
+    deletePreview.value = null
+  } finally { deletePreviewLoading.value = false }
+}
+
+async function submitDelete() {
+  const reason = deleteReason.value.trim()
+  if (reason.length < 4) {
+    notify.warning(t('删除原因至少 4 个字符'))
+    return
+  }
+  if (!deleteConfirm.value) {
+    notify.warning(t('请先勾选确认彻底删除'))
+    return
+  }
+  const ok = await notify.confirm(
+    t('确认彻底删除「{p0}」及其全部关联数据？此操作不可恢复。', { p0: deleteTarget.value.username }),
+    t('彻底删除用户'), { type: 'error' }
+  )
+  if (!ok) return
+  deleting.value = true
+  try {
+    await api.delete(`/api/v1/users/${deleteTarget.value.id}`, {
+      data: { reason, confirm: true }
+    })
+    deleteVisible.value = false
+    notify.success(t('用户及全部关联数据已彻底删除'))
+    if (detailVisible.value && detailUser.value?.id === deleteTarget.value.id) detailVisible.value = false
+    reloadUsers()
+    loginLocksPanel.value?.load()
+  } catch {
+    // request.js 已统一提示
+  } finally { deleting.value = false }
+}
+
 onMounted(() => { reloadUsers(); loginLocksPanel.value?.load(); loadRoles(); loadRoleOptions(); reloadRegs() })
 </script>
 
@@ -887,4 +1041,12 @@ onMounted(() => { reloadUsers(); loginLocksPanel.value?.load(); loadRoles(); loa
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .activity-list { margin-top: 10px; max-height: 220px; overflow-y: auto; }
 .activity-row { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.presence-line { display: inline-flex; align-items: center; gap: 6px; }
+.presence-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.presence-dot.online { background: #18a058; }
+.presence-dot.offline { background: var(--fg-muted); }
+.danger-text { color: var(--el-color-danger); font-weight: 600; }
+.delete-preview { padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-muted); }
+.preview-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 16px; }
+.preview-row { display: flex; justify-content: space-between; font-size: 12px; }
 </style>

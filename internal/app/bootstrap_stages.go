@@ -83,6 +83,8 @@ type startup struct {
 	openAPIStore         *apiregistry.Store
 	lifecycleStore       *userlife.PostgresStore
 	lifecycleHandler     *api.LifecycleHandler
+	userPresenceHandler  *api.UserPresenceHandler
+	userDeletionHandler  *api.UserDeletionHandler
 	loginLockHandler     *api.LoginLockHandler
 	createUserHandler    *api.CreateUserHandler
 	extensionHandler     *api.ExtensionHandler
@@ -246,6 +248,8 @@ func (s *startup) initIdentity() error {
 		return err
 	}
 	userStore := user.NewPostgresStore(sqlDB)
+	sessionStore := user.NewSessionStore(sqlDB)
+	sessionReadStore := user.NewSessionStore(listDB)
 	tenantStore := tenant.NewPostgresStore(sqlDB)
 	telegramSvc, err := telegram.NewService(sqlDB, cfg.Auth.JWTSecret())
 	if err != nil {
@@ -258,11 +262,13 @@ func (s *startup) initIdentity() error {
 		return err
 	}
 	loginHandler.WithTenantResolver(tenantStore)
+	loginHandler.WithSessions(sessionStore)
 	// 用户列表是纯只读、无事务的查询，允许读副本的短暂复制延迟；其余用户读写仍走主库。
 	userListHandler, err := api.NewUserListHandler(user.NewPostgresStore(listDB))
 	if err != nil {
 		return err
 	}
+	userListHandler.WithPresence(sessionReadStore)
 	// 启动/进程生命周期上下文：Casbin Adapter 接口不携带 ctx，注入进程级 ctx
 	// 使策略读写可随进程关闭取消，避免 context.Background() 造成的不可取消 I/O。
 	enforcer, err := authz.NewWithAdapter(authz.NewSQLAdapter(context.Background(), sqlDB))
@@ -298,18 +304,20 @@ func (s *startup) initIdentity() error {
 	lifecycleStore := userlife.NewPostgresStore(sqlDB,
 		userlife.WithAnonymizeOnClose(cfg.Auth.AnonymizeOnClose),
 		userlife.WithAfterTransition(func(ctx context.Context, tenantID, userID, operation string, _ *userlife.Account) error {
-			// 状态变更后清 MFA 挑战态，避免旧挑战票换取新令牌；WebSocket 等长连接可再挂钩子。
-			if err := extensionStore.InvalidateLoginChallenges(ctx, tenantID, userID); err != nil {
-				return err
-			}
-			if !userlife.IsRestrictiveOperation(operation) {
-				return nil
-			}
-			_, err := openAPIStore.RevokeKeysForUser(ctx, tenantID, userID)
-			return err
+			return afterLifecycleTransition(ctx, sqlDB, sessionStore, tenantID, userID, operation,
+				extensionStore.InvalidateLoginChallenges, openAPIStore.RevokeKeysForUser)
 		}),
 	)
 	lifecycleHandler, err := api.NewLifecycleHandler(lifecycleStore, enforcer)
+	if err != nil {
+		return err
+	}
+	presenceHandler, err := api.NewUserPresenceHandler(sqlDB, sessionStore, enforcer, recorder)
+	if err != nil {
+		return err
+	}
+	presenceHandler.WithSessionHooks(extensionStore, openAPIStore)
+	deletionHandler, err := api.NewUserDeletionHandler(sqlDB, sessionStore, enforcer, recorder)
 	if err != nil {
 		return err
 	}
@@ -351,12 +359,14 @@ func (s *startup) initIdentity() error {
 	}
 	loginHandler.WithIdentityLimiter(loginIdentityLimiter, securityRecorder)
 	challengeHandler.WithIdentityLimiter(loginIdentityLimiter, securityRecorder)
+	challengeHandler.WithSessions(sessionStore)
 	s.issuer, s.userStore, s.tenantStore, s.telegramSvc = issuer, userStore, tenantStore, telegramSvc
 	s.recorder, s.securityRecorder = recorder, securityRecorder
 	s.loginHandler, s.userListHandler = loginHandler, userListHandler
 	s.enforcer, s.authzHandler, s.adminStore, s.adminHandler = enforcer, authzHandler, adminStore, adminHandler
 	s.mfaCipher, s.challengeTickets, s.extensionStore, s.openAPIStore = mfaCipher, challengeTickets, extensionStore, openAPIStore
 	s.lifecycleStore, s.lifecycleHandler = lifecycleStore, lifecycleHandler
+	s.userPresenceHandler, s.userDeletionHandler = presenceHandler, deletionHandler
 	s.loginLockHandler, s.createUserHandler, s.extensionHandler = loginLockHandler, createUserHandler, extensionHandler
 	s.challengeHandler, s.registrationStore, s.registrationHandler = challengeHandler, registrationStore, registrationHandler
 	s.settingsHandler = settingsHandler
@@ -536,53 +546,13 @@ func (s *startup) initRuntime() error {
 // finish 装配 HTTP Server、后台选主、App 与后台任务；成功后标记 committed。
 func (s *startup) finish() (*App, error) {
 	cfg, features, enabledModules, sqlDB, redisClient := s.cfg, s.features, s.enabledModules, s.sqlDB, s.redisClient
-	issuer, userStore, enforcer, recorder, securityRecorder := s.issuer, s.userStore, s.enforcer, s.recorder, s.securityRecorder
-	idempotencyMiddleware, scheduleEngine, loginLimiter := s.idempotencyMiddleware, s.scheduleEngine, s.loginLimiter
-	loginHandler, userListHandler, loginLockHandler, createUserHandler := s.loginHandler, s.userListHandler, s.loginLockHandler, s.createUserHandler
-	authzHandler, adminHandler, lifecycleHandler, settingsHandler := s.authzHandler, s.adminHandler, s.lifecycleHandler, s.settingsHandler
-	telegramSvc, schedulerHandler, scheduleHandler, openAPIHandler, challengeHandler := s.telegramSvc, s.schedulerHandler, s.scheduleHandler, s.openAPIHandler, s.challengeHandler
-	extensionHandler, registrationHandler, filesHandler, uploadHandler := s.extensionHandler, s.registrationHandler, s.filesHandler, s.uploadHandler
-	tasksHandler, eventsHandler, webhookHandler, notificationHandler := s.tasksHandler, s.eventsHandler, s.webhookHandler, s.notificationHandler
+	scheduleEngine := s.scheduleEngine
+	enforcer, recorder, securityRecorder, telegramSvc := s.enforcer, s.recorder, s.securityRecorder, s.telegramSvc
 	adapters, moduleRegistry, dbClose := s.adapters, s.moduleRegistry, s.dbClose
-	idempotencyStore, schedulerStore, schedulerRegistry := s.idempotencyStore, s.schedulerStore, s.schedulerRegistry
 	fileMetaStore, fileStorage, uploadStore := s.fileMetaStore, s.fileStorage, s.uploadStore
 	eventStore, eventWorker, webhookStore, notifyStore := s.eventStore, s.eventWorker, s.webhookStore, s.notifyStore
-	routes, streamRoutes, moduleGate := buildRoutes(routeDeps{
-		cfg:                   cfg,
-		features:              features,
-		enabledModules:        enabledModules,
-		sqlDB:                 sqlDB,
-		redisClient:           redisClient,
-		issuer:                issuer,
-		userStore:             userStore,
-		enforcer:              enforcer,
-		recorder:              recorder,
-		securityRecorder:      securityRecorder,
-		idempotencyMiddleware: idempotencyMiddleware,
-		scheduleEngine:        scheduleEngine,
-		loginLimiter:          loginLimiter,
-		loginHandler:          loginHandler,
-		userListHandler:       userListHandler,
-		loginLockHandler:      loginLockHandler,
-		createUserHandler:     createUserHandler,
-		authzHandler:          authzHandler,
-		adminHandler:          adminHandler,
-		lifecycleHandler:      lifecycleHandler,
-		settingsHandler:       settingsHandler,
-		scheduleHandler:       scheduleHandler,
-		telegramSvc:           telegramSvc,
-		schedulerHandler:      schedulerHandler,
-		openAPIHandler:        openAPIHandler,
-		challengeHandler:      challengeHandler,
-		extensionHandler:      extensionHandler,
-		registrationHandler:   registrationHandler,
-		filesHandler:          filesHandler,
-		uploadHandler:         uploadHandler,
-		tasksHandler:          tasksHandler,
-		eventsHandler:         eventsHandler,
-		webhookHandler:        webhookHandler,
-		notificationHandler:   notificationHandler,
-	})
+	idempotencyStore, schedulerStore, schedulerRegistry := s.idempotencyStore, s.schedulerStore, s.schedulerRegistry
+	routes, streamRoutes, moduleGate := s.assembleRoutes()
 
 	server := rest.MustNewServer(cfg.RestConf)
 	server.Use(httpx.RequestID)

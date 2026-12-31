@@ -3772,6 +3772,52 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "deleteUserCompletely",
+        "summary": "超级管理员彻底删除用户及全部关联数据",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "仅超级管理员可操作"
+          },
+          "404": {
+            "description": "用户不存在"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        }
       }
     },
     "/api/v1/users/{id}/password": {
@@ -6684,6 +6730,132 @@
           },
           "413": {
             "description": "请求体过大"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/sessions": {
+      "get": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "getUserSessions",
+        "summary": "查看用户在线状态与活跃会话",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "仅超级管理员可操作"
+          },
+          "404": {
+            "description": "用户不存在"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/force-logout": {
+      "post": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "forceLogoutUser",
+        "summary": "超级管理员强制用户下线",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "仅超级管理员可操作"
+          },
+          "404": {
+            "description": "用户不存在"
+          },
+          "409": {
+            "description": "幂等冲突"
+          },
+          "413": {
+            "description": "请求体过大"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/delete-preview": {
+      "get": {
+        "tags": [
+          "用户"
+        ],
+        "operationId": "previewUserDeletion",
+        "summary": "预览彻底删除用户将清理的关联数据",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "401": {
+            "description": "未认证"
+          },
+          "403": {
+            "description": "仅超级管理员可操作"
+          },
+          "404": {
+            "description": "用户不存在"
           }
         }
       }

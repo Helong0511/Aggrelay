@@ -28,7 +28,7 @@ DECLARE
     'sys_event_inbox', 'sys_event_outbox', 'sys_webhook_inbox', 'system_settings',
     'task_receipts', 'tasks', 'telegram_delivery_logs', 'telegram_notify_rules', 'telegram_settings',
     'tenants', 'upload_parts', 'upload_sessions',
-    'user_external_identities', 'user_mfa', 'user_mfa_challenge_jtis', 'user_status_logs', 'users'
+    'user_external_identities', 'user_mfa', 'user_mfa_challenge_jtis', 'user_sessions', 'user_status_logs', 'users'
     ];
     v_indexes TEXT[] := ARRAY[
     'api_endpoint_keys_owner_idx',
@@ -48,6 +48,7 @@ DECLARE
     'platform_modules_feature_key_idx', 'platform_release_items_module_idx',
     'upload_sessions_expires_idx', 'upload_sessions_owner_idx', 'user_external_tenant_provider_time_idx', 'user_external_tenant_provider_uid_uniq',
     'user_external_tenant_user_idx', 'user_mfa_challenge_jtis_tenant_used_idx', 'user_mfa_tenant_enabled_idx', 'user_mfa_tenant_user_uniq',
+    'user_sessions_tenant_expires_idx', 'user_sessions_tenant_user_active_idx',
     'user_status_logs_tenant_time_idx', 'user_status_logs_tenant_user_time_idx', 'users_frozen_until_idx', 'users_profile_gin_idx',
     'users_tenant_email_idx', 'users_tenant_external_ref_idx', 'users_tenant_parent_idx', 'users_tenant_status_created_idx',
     'users_tenant_status_idx', 'users_tenant_subject_created_idx', 'users_tenant_username_uniq'

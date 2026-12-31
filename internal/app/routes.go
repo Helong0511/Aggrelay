@@ -47,6 +47,8 @@ type routeDeps struct {
 	authzHandler           *api.AuthzHandler
 	adminHandler           *api.AdminHandler
 	lifecycleHandler       *api.LifecycleHandler
+	userPresenceHandler    *api.UserPresenceHandler
+	userDeletionHandler    *api.UserDeletionHandler
 	platformModulesHandler *api.PlatformModulesHandler
 	settingsHandler        *api.SystemSettingsHandler
 	scheduleHandler        *api.ResourceScheduleHandler
@@ -184,6 +186,15 @@ func coreRoutes(d routeDeps, m routeMiddleware) []rest.Route {
 			Handler: permitted("/api/v1/user-lifecycle/close-confirm", http.MethodPost, idempotent(d.lifecycleHandler.CloseConfirm))},
 		{Method: http.MethodPost, Path: "/api/v1/users/:id/lifecycle/restore-closed",
 			Handler: permitted("/api/v1/user-lifecycle/restore-closed", http.MethodPost, idempotent(d.lifecycleHandler.RestoreClosed))},
+		// ---- 在线会话、强制下线与彻底删除（仅超级管理员）----
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/sessions",
+			Handler: permitted("/api/v1/users/sessions", http.MethodGet, d.userPresenceHandler.ListSessions)},
+		{Method: http.MethodPost, Path: "/api/v1/users/:id/force-logout",
+			Handler: permitted("/api/v1/users/force-logout", http.MethodPost, idempotent(d.userPresenceHandler.ForceLogout))},
+		{Method: http.MethodGet, Path: "/api/v1/users/:id/delete-preview",
+			Handler: permitted("/api/v1/users/delete-preview", http.MethodGet, d.userDeletionHandler.Preview)},
+		{Method: http.MethodDelete, Path: "/api/v1/users/:id",
+			Handler: permitted("/api/v1/users/delete", http.MethodDelete, idempotent(d.userDeletionHandler.Delete))},
 	}
 	return routes
 }

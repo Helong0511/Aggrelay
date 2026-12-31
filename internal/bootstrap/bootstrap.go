@@ -104,6 +104,11 @@ func DefaultAdminPermissions() []Permission {
 		{Object: "/api/v1/user-lifecycle/close", Action: "POST"},
 		{Object: "/api/v1/user-lifecycle/close-confirm", Action: "POST"},
 		{Object: "/api/v1/user-lifecycle/restore-closed", Action: "POST"},
+		// 在线会话、强制下线与彻底删除用户（仅超级管理员）。
+		{Object: "/api/v1/users/sessions", Action: "GET"},
+		{Object: "/api/v1/users/force-logout", Action: "POST"},
+		{Object: "/api/v1/users/delete-preview", Action: "GET"},
+		{Object: "/api/v1/users/delete", Action: "DELETE"},
 		{Object: "/api/v1/telegram/settings", Action: "GET"},
 		{Object: "/api/v1/telegram/settings", Action: "PUT"},
 		{Object: "/api/v1/telegram/test", Action: "POST"},

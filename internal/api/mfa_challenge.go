@@ -44,7 +44,14 @@ type MFAChallengeHandler struct {
 	audit           audit.Recorder
 	security        audit.SecurityRecorder
 	identityLimiter ratelimit.Allowance
+	sessions        SessionStore
 	now             func() time.Time
+}
+
+// WithSessions 注入在线会话存储，使登录二步签发的令牌可被追踪与强制下线。
+func (h *MFAChallengeHandler) WithSessions(sessions SessionStore) *MFAChallengeHandler {
+	h.sessions = sessions
+	return h
 }
 
 // WithIdentityLimiter 注入与登录共用的身份限流，防止绕过密码步后狂打验证码。
@@ -125,7 +132,7 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		securityEpoch = current.SecurityEpoch
 	}
-	token, err := h.issueToken(ticket, securityEpoch)
+	token, err := h.issueToken(ticket, securityEpoch, r)
 	if err != nil {
 		logx.WithContext(r.Context()).Errorf("登录二步签发令牌失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
@@ -141,18 +148,11 @@ func (h *MFAChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (h *MFAChallengeHandler) issueToken(ticket *userx.ChallengeTicket, securityEpoch int64) (string, error) {
-	if issuer, ok := h.issuer.(interface {
-		IssueForWithEpoch(tenantID, userID, username string, securityEpoch int64, now time.Time) (string, error)
-	}); ok {
-		return issuer.IssueForWithEpoch(ticket.TenantID, ticket.UserID, ticket.Username, securityEpoch, h.now())
-	}
-	if issuer, ok := h.issuer.(interface {
-		IssueFor(tenantID, userID, username string, now time.Time) (string, error)
-	}); ok {
-		return issuer.IssueFor(ticket.TenantID, ticket.UserID, ticket.Username, h.now())
-	}
-	return h.issuer.Issue(ticket.TenantID, ticket.UserID, h.now())
+func (h *MFAChallengeHandler) issueToken(
+	ticket *userx.ChallengeTicket, securityEpoch int64, r *http.Request,
+) (string, error) {
+	return issueSessionToken(r, h.issuer, h.sessions, ticket.TenantID, ticket.UserID,
+		ticket.Username, securityEpoch, h.ttl, h.now())
 }
 
 func (h *MFAChallengeHandler) record(r *http.Request, tenantID, userID, result, reason string) {

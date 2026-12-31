@@ -1245,4 +1245,34 @@ COMMENT ON COLUMN platform_release_items.release_code IS '所属发布编码';
 COMMENT ON COLUMN platform_release_items.module_code IS '模块编码';
 COMMENT ON COLUMN platform_release_items.module_version IS '钉选的模块版本号';
 
+-- ----------------------------------------------------------------------------
+-- 41. 登录会话与在线活跃追踪（0037）
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    session_id TEXT NOT NULL,
+    client_ip INET,
+    user_agent TEXT NOT NULL DEFAULT '',
+    login_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    revoke_reason TEXT NOT NULL DEFAULT '',
+    CONSTRAINT user_sessions_session_id_key UNIQUE (session_id),
+    CONSTRAINT user_sessions_session_id_check
+        CHECK (octet_length(session_id) BETWEEN 8 AND 128),
+    CONSTRAINT user_sessions_user_agent_check
+        CHECK (octet_length(user_agent) <= 512),
+    CONSTRAINT user_sessions_revoke_reason_check
+        CHECK (octet_length(revoke_reason) <= 128)
+);
+
+COMMENT ON TABLE user_sessions IS '登录会话与在线活跃追踪；强制下线/注销/删除时撤销';
+COMMENT ON COLUMN user_sessions.session_id IS 'JWT 会话标识（sid 声明）';
+COMMENT ON COLUMN user_sessions.last_seen_at IS '最近一次通过认证的请求时间，用于在线判定';
+COMMENT ON COLUMN user_sessions.revoked_at IS '会话撤销时间；非空即不再有效';
+COMMENT ON COLUMN user_sessions.revoke_reason IS '撤销原因码，如 force_logout / user_close / user_delete';
+
 COMMIT;

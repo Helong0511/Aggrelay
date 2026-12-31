@@ -169,7 +169,7 @@ func (h *LoginHandler) issueOrChallenge(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	h.clearIPFailures(r, u.TenantID)
-	token, err := h.issueToken(u)
+	token, err := h.issueToken(u, r)
 	if err != nil {
 		logx.WithContext(r.Context()).Errorf("登录签发令牌失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")

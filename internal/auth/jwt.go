@@ -33,6 +33,8 @@ type Claims struct {
 	TenantID      string `json:"tid"`
 	UserID        string `json:"uid"`
 	SecurityEpoch int64  `json:"sev"`
+	// SessionID 为登录会话标识，用于在线活跃追踪；空值兼容历史令牌。
+	SessionID string `json:"sid,omitempty"`
 	// Username 为可读登录名，便于前端展示与审计，不参与授权判定。
 	Username string `json:"uname,omitempty"`
 	jwt.RegisteredClaims
@@ -83,6 +85,13 @@ func (i *TokenIssuer) IssueWithEpoch(tenantID, userID string, securityEpoch int6
 // IssueForWithEpoch 签发带用户名与安全纪元的访问令牌。
 // 兼容调用可传 0，但数据库中的纪元从 1 起，认证中间件会拒绝旧令牌与兼容令牌。
 func (i *TokenIssuer) IssueForWithEpoch(tenantID, userID, username string, securityEpoch int64, now time.Time) (string, error) {
+	return i.IssueForWithEpochAndSession(tenantID, userID, username, "", securityEpoch, now)
+}
+
+// IssueForWithEpochAndSession 签发带会话标识的访问令牌，供在线状态追踪使用。
+func (i *TokenIssuer) IssueForWithEpochAndSession(
+	tenantID, userID, username, sessionID string, securityEpoch int64, now time.Time,
+) (string, error) {
 	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(userID) == "" {
 		return "", ErrMissingClaims
 	}
@@ -90,6 +99,7 @@ func (i *TokenIssuer) IssueForWithEpoch(tenantID, userID, username string, secur
 		TenantID:      tenantID,
 		UserID:        userID,
 		SecurityEpoch: securityEpoch,
+		SessionID:     strings.TrimSpace(sessionID),
 		Username:      strings.TrimSpace(username),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    i.issuer,

@@ -735,7 +735,31 @@ export const TEXT_CATALOG = {
     "最近投递": "Recent deliveries",
     "已保存，配置将热更新生效": "Saved. The configuration will reload without a restart.",
     "规则已保存": "Rules saved",
-    "测试消息已发送": "Test message sent"
+    "测试消息已发送": "Test message sent",
+    "在线状态": "Presence",
+    "在线": "Online",
+    "离线": "Offline",
+    "个会话": "active session(s)",
+    "强制下线": "Force logout",
+    "删除用户": "Delete user",
+    "安全纪元": "Security epoch",
+    "强制用户下线": "Force user logout",
+    "目标用户": "Target user",
+    "强制下线将立即吊销该用户全部登录会话与开放 API 密钥，原有令牌即时失效，账户本身仍保留。": "Force logout immediately revokes all login sessions and open API keys of this user; existing tokens become invalid while the account remains.",
+    "确认强制下线": "Confirm force logout",
+    "彻底删除用户": "Permanently delete user",
+    "此操作不可撤销：将物理删除该用户及其全部关联业务数据，且无法恢复。": "This action is irreversible: the user and all associated business data will be physically deleted and cannot be recovered.",
+    "将清理的关联数据": "Associated data to be removed",
+    "不可篡改审计流水保留": "Immutable audit logs retained",
+    "删除原因": "Deletion reason",
+    "我已了解上述影响，确认彻底删除该用户及其全部关联数据": "I understand the impact and confirm permanent deletion of this user and all associated data",
+    "确认彻底删除": "Confirm permanent deletion",
+    "确认强制「{p0}」下线？其全部登录会话将立即失效。": "Force {p0} offline? All active login sessions will be revoked immediately.",
+    "已强制用户下线，撤销 {p0} 个会话": "User forced offline; {p0} session(s) revoked",
+    "删除原因至少 4 个字符": "Deletion reason requires at least 4 characters",
+    "请先勾选确认彻底删除": "Please confirm permanent deletion first",
+    "确认彻底删除「{p0}」及其全部关联数据？此操作不可恢复。": "Permanently delete {p0} and all associated data? This cannot be undone.",
+    "用户及全部关联数据已彻底删除": "User and all associated data permanently deleted"
   }
 }
 

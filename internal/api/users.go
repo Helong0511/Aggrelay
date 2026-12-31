@@ -226,9 +226,15 @@ type UserListStore interface {
 	ListByTenant(ctx context.Context, tenantID string, opts user.ListOptions) ([]user.Summary, error)
 }
 
-// UserListHandler 返回当前租户的用户摘要。
+// UserAllListStore 返回包含已注销账户在内的全量用户摘要。
+type UserAllListStore interface {
+	ListAllByTenant(ctx context.Context, tenantID string, opts user.ListOptions) ([]user.Summary, error)
+}
+
+// UserListHandler 返回当前租户的用户摘要与在线状态。
 type UserListHandler struct {
-	store UserListStore
+	store    UserListStore
+	sessions SessionStore
 }
 
 // NewUserListHandler 构造用户列表处理器。
@@ -239,15 +245,27 @@ func NewUserListHandler(store UserListStore) (*UserListHandler, error) {
 	return &UserListHandler{store: store}, nil
 }
 
+// WithPresence 注入会话存储，使用户列表附带在线状态与最近活跃信息。
+func (h *UserListHandler) WithPresence(sessions SessionStore) {
+	h.sessions = sessions
+}
+
 type userView struct {
-	ID                  string `json:"id"`
-	Username            string `json:"username"`
-	Status              string `json:"status"`
-	CreatedAt           string `json:"created_at"`
-	SubjectType         string `json:"subject_type"`
-	FailedLoginAttempts int    `json:"failed_login_attempts"`
-	LockedUntil         string `json:"locked_until,omitempty"`
-	LoginLocked         bool   `json:"login_locked"`
+	ID                  string        `json:"id"`
+	Username            string        `json:"username"`
+	DisplayName         string        `json:"display_name"`
+	Email               string        `json:"email"`
+	Status              string        `json:"status"`
+	CreatedAt           string        `json:"created_at"`
+	SubjectType         string        `json:"subject_type"`
+	FailedLoginAttempts int           `json:"failed_login_attempts"`
+	LockedUntil         string        `json:"locked_until,omitempty"`
+	LoginLocked         bool          `json:"login_locked"`
+	LastLoginAt         string        `json:"last_login_at,omitempty"`
+	SecurityEpoch       int64         `json:"security_epoch"`
+	StatusReason        string        `json:"status_reason,omitempty"`
+	Presence            user.Presence `json:"presence"`
+	Online              bool          `json:"online"`
 }
 
 type userListResponse struct {
@@ -288,9 +306,9 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 	// 翻页途中改变筛选条件会被 assertListCursorBinding 拒绝，避免跨页漏数。
 	status := strings.TrimSpace(query.Get("status"))
 	switch status {
-	case "", "active", "disabled", "locked":
+	case "", "active", "pending", "frozen", "disabled", "closing", "closed", "locked":
 	default:
-		writeError(w, http.StatusBadRequest, "invalid_request", "状态过滤仅支持 active、disabled 或 locked")
+		writeError(w, http.StatusBadRequest, "invalid_request", "状态过滤值不受支持")
 		return
 	}
 	after, afterID, err := decodeListCursor(strings.TrimSpace(query.Get("cursor")))
@@ -299,13 +317,19 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items, err := h.store.ListByTenant(r.Context(), claims.TenantID, user.ListOptions{
+	opts := user.ListOptions{
 		Limit:    limit,
 		Username: q,
 		Status:   status,
 		After:    after,
 		AfterID:  afterID,
-	})
+	}
+	var items []user.Summary
+	if allStore, ok := h.store.(UserAllListStore); ok {
+		items, err = allStore.ListAllByTenant(r.Context(), claims.TenantID, opts)
+	} else {
+		items, err = h.store.ListByTenant(r.Context(), claims.TenantID, opts)
+	}
 	if err != nil {
 		if errors.Is(err, user.ErrInvalidArgument) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "用户列表查询参数不合法")
@@ -319,17 +343,37 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 	if hasMore {
 		items = items[:limit]
 	}
-	views := make([]userView, 0, len(items))
 	now := time.Now().UTC()
+	presence := map[string]user.Presence{}
+	if h.sessions != nil && len(items) > 0 {
+		ids := make([]string, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		presence, err = h.sessions.Presence(r.Context(), claims.TenantID, ids, now, user.DefaultOnlineWindow)
+		if err != nil {
+			logx.WithContext(r.Context()).Errorf("查询用户在线状态失败: %v", err)
+			presence = map[string]user.Presence{}
+		}
+	}
+	views := make([]userView, 0, len(items))
 	for _, item := range items {
+		info := presence[item.ID]
 		view := userView{
 			ID:                  item.ID,
 			Username:            item.Username,
+			DisplayName:         item.DisplayName,
+			Email:               item.Email,
 			Status:              item.Status,
 			CreatedAt:           item.CreatedAt.UTC().Format(time.RFC3339),
 			SubjectType:         item.SubjectType,
 			FailedLoginAttempts: item.FailedLoginAttempts,
 			LoginLocked:         item.LockedUntil != nil && item.LockedUntil.After(now),
+			LastLoginAt:         formatOptionalTime(item.LastLoginAt),
+			SecurityEpoch:       item.SecurityEpoch,
+			StatusReason:        item.StatusReason,
+			Presence:            info,
+			Online:              info.Online,
 		}
 		if item.LockedUntil != nil {
 			view.LockedUntil = item.LockedUntil.UTC().Format(time.RFC3339)
@@ -342,4 +386,11 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, userListResponse{Items: views, Limit: limit, NextCursor: nextCursor})
+}
+
+func formatOptionalTime(value *time.Time) string {
+	if value == nil {
+		return ""
+	}
+	return value.UTC().Format(time.RFC3339)
 }

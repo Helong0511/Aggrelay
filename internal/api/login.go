@@ -72,6 +72,13 @@ type LoginHandler struct {
 	now             func() time.Time
 	mfa             MFAStateReader
 	tickets         ChallengeTicketIssuer
+	sessions        SessionStore
+}
+
+// WithSessions 注入在线会话存储，使登录签发的令牌可被追踪与强制下线。
+func (h *LoginHandler) WithSessions(sessions SessionStore) *LoginHandler {
+	h.sessions = sessions
+	return h
 }
 
 // WithTenantResolver 注入组织解析器，使登录可以仅凭用户名密码完成。
@@ -210,19 +217,10 @@ func (h *LoginHandler) resolveTenant(ctx context.Context, req loginRequest) (str
 	return found.ID, nil
 }
 
-// issueToken 优先签发带安全纪元与用户名的令牌，兼容测试中的最小签发器。
-func (h *LoginHandler) issueToken(u *user.User) (string, error) {
-	if issuer, ok := h.issuer.(interface {
-		IssueForWithEpoch(tenantID, userID, username string, securityEpoch int64, now time.Time) (string, error)
-	}); ok {
-		return issuer.IssueForWithEpoch(u.TenantID, u.ID, u.Username, u.SecurityEpoch, h.now())
-	}
-	if issuer, ok := h.issuer.(interface {
-		IssueFor(tenantID, userID, username string, now time.Time) (string, error)
-	}); ok {
-		return issuer.IssueFor(u.TenantID, u.ID, u.Username, h.now())
-	}
-	return h.issuer.Issue(u.TenantID, u.ID, h.now())
+// issueToken 优先签发带安全纪元、会话标识与用户名的令牌，兼容测试中的最小签发器。
+func (h *LoginHandler) issueToken(u *user.User, r *http.Request) (string, error) {
+	return issueSessionToken(r, h.issuer, h.sessions, u.TenantID, u.ID, u.Username,
+		u.SecurityEpoch, h.ttl, h.now())
 }
 
 // rejectIfIdentityLimited 按租户+用户名消耗令牌；超限返回与 IP 限流一致的 429。

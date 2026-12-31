@@ -332,6 +332,14 @@ type Summary struct {
 	SubjectType         string
 	FailedLoginAttempts int
 	LockedUntil         *time.Time
+	// 用户管理列表展示字段，由 ListAllByTenant 填充。
+	DisplayName   string
+	Email         string
+	LastLoginAt   *time.Time
+	SecurityEpoch int64
+	StatusReason  string
+	StatusUntil   *time.Time
+	DeletedAt     *time.Time
 }
 
 // LoginLock 是当前仍处于临时登录锁定的账户。

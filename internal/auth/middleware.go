@@ -24,6 +24,11 @@ type SessionChecker interface {
 	Check(ctx context.Context, tenantID, userID string, securityEpoch int64) error
 }
 
+// SessionToucher 刷新活跃会话的最近访问时间，用于在线状态判定。
+type SessionToucher interface {
+	TouchSession(ctx context.Context, tenantID, userID, sessionID string) error
+}
+
 type claimsKey struct{}
 
 // RequireAuth 校验 Authorization Bearer 令牌，失败统一返回 401。
@@ -66,6 +71,13 @@ func RequireAuthWithSessionEvents(verifier TokenVerifier, checker SessionChecker
 					recordAuthFailure(r, recorder, "invalid_session")
 					writeUnauthorized(w)
 					return
+				}
+				if claims.SessionID != "" {
+					if toucher, ok := checker.(SessionToucher); ok {
+						if err := toucher.TouchSession(r.Context(), claims.TenantID, claims.UserID, claims.SessionID); err != nil {
+							logx.WithContext(r.Context()).Infof("刷新会话活跃时间失败: %v", err)
+						}
+					}
 				}
 			}
 			next(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims)))
