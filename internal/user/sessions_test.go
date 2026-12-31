@@ -53,7 +53,7 @@ func TestRevokeUserWithEpochBumpsAndRevokesAtomically(t *testing.T) {
 	mock.ExpectQuery(`UPDATE users SET security_epoch`).
 		WithArgs(tenantID, userID).WillReturnRows(sqlmock.NewRows([]string{"security_epoch"}).AddRow(int64(7)))
 	mock.ExpectExec(regexp.QuoteMeta(revokeSessionsQuery)).
-		WithArgs(tenantID, userID, nil, RevokeReasonForceLogout).
+		WithArgs(tenantID, userID, RevokeReasonForceLogout).
 		WillReturnResult(sqlmock.NewResult(0, 3))
 	mock.ExpectCommit()
 

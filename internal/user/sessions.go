@@ -91,7 +91,7 @@ func (s *SessionStore) TouchSession(ctx context.Context, tenantID, userID, sessi
 }
 
 const revokeSessionsQuery = `UPDATE user_sessions
-SET revoked_at = now(), revoke_reason = $4
+SET revoked_at = now(), revoke_reason = $3::text
 WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND revoked_at IS NULL`
 
 // RevokeUser 撤销指定用户的全部活跃会话，返回撤销条数。
@@ -102,7 +102,7 @@ func (s *SessionStore) RevokeUser(ctx context.Context, tenantID, userID, reason 
 	if len(reason) > 128 {
 		return 0, fmt.Errorf("%w: 撤销原因过长", ErrInvalidArgument)
 	}
-	res, err := s.db.ExecContext(ctx, revokeSessionsQuery, tenantID, userID, nil, reason)
+	res, err := s.db.ExecContext(ctx, revokeSessionsQuery, tenantID, userID, reason)
 	if err != nil {
 		return 0, err
 	}
@@ -141,7 +141,7 @@ func (s *SessionStore) RevokeUserWithEpoch(
 	if err != nil {
 		return 0, 0, err
 	}
-	res, err := tx.ExecContext(ctx, revokeSessionsQuery, tenantID, userID, nil, reason)
+	res, err := tx.ExecContext(ctx, revokeSessionsQuery, tenantID, userID, reason)
 	if err != nil {
 		return 0, 0, err
 	}
