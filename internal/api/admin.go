@@ -1,4 +1,5 @@
-// Package api 的 admin.go 提供「用户 / 角色 / 功能」全部可配置设置的 HTTP 入口。
+// Package api 提供全部 HTTP 业务处理器，包括认证、用户生命周期、用户与角色设置、
+// 文件与任务、开放 API 及平台化模块入口。
 //
 // 安全边界：
 //   - 所有路由都由 app.go 的 permitted(object, action) 强制鉴权，handler 内不再自行判权；
@@ -45,7 +46,7 @@ type AdminStore interface {
 }
 
 // PolicyReloader 抽象授权策略重载，*authz.Enforcer 已实现。
-type PolicyReloader interface{ Reload() error }
+type PolicyReloader interface{ Reload(context.Context) error }
 
 // AdminHandler 处理租户内的用户、角色与功能点设置。
 type AdminHandler struct {
@@ -101,7 +102,7 @@ func (h *AdminHandler) reloadPolicies(r *http.Request) {
 	if h.reload == nil {
 		return
 	}
-	if err := h.reload.Reload(); err != nil {
+	if err := h.reload.Reload(r.Context()); err != nil {
 		logx.WithContext(r.Context()).Errorf("重新加载授权策略失败，其他实例需重启后生效: %v", err)
 	}
 }

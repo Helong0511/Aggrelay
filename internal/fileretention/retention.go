@@ -11,6 +11,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 
 	"aggrelay/internal/audit"
+	"aggrelay/internal/background"
 	"aggrelay/internal/filemeta"
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/storage"
@@ -59,7 +60,7 @@ func RunStagingCleanup(ctx context.Context, pruner StagingPruner, interval, rete
 		retention = DefaultStagingRetention
 	}
 
-	run := func() {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		removed, err := pruner.PruneStaging(ctx, time.Now().Add(-retention))
 		if err != nil && ctx.Err() == nil {
 			logx.Errorf("清理 staging 残留对象失败: %v", err)
@@ -67,22 +68,7 @@ func RunStagingCleanup(ctx context.Context, pruner StagingPruner, interval, rete
 		if removed > 0 {
 			logx.Infof("清理 staging 残留对象 %d 个", removed)
 		}
-	}
-	run()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			run()
-		}
-	}
+	})
 }
 
 // Run 周期性执行物理清理，直到上下文取消。启动时先执行一轮。
@@ -102,27 +88,12 @@ func Run(ctx context.Context, store Store, objects ObjectDeleter, recorder audit
 		batch = filemeta.DefaultPurgeBatch
 	}
 
-	run := func() {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		cutoff := time.Now().Add(-retention)
 		if removed := PurgeOnce(ctx, store, objects, recorder, cutoff, batch); removed > 0 {
 			logx.Infof("物理清理过期文件 %d 个", removed)
 		}
-	}
-	run()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			run()
-		}
-	}
+	})
 }
 
 // PurgeOnce 执行一轮清理，最多处理 MaxBatchesPerRun 批，返回物理删除成功的文件数。

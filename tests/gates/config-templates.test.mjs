@@ -94,7 +94,7 @@ test("阶段3 Redis 模板限制内存、客户端和持久化", async () => {
 
 test("阶段3 systemd 资源值与预算一致", async () => {
   const files = {
-    postgresql: "deploy/systemd/postgresql@16-main.service.d/30-aggrelay-resources.conf",
+    postgresql: "deploy/systemd/postgresql@18-main.service.d/30-aggrelay-resources.conf",
     pgbouncer: "deploy/systemd/pgbouncer.service.d/30-aggrelay-resources.conf",
     redis: "deploy/systemd/aggrelay-redis.service",
     nginx: "deploy/systemd/nginx.service.d/30-aggrelay-resources.conf",

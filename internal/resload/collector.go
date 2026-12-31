@@ -60,17 +60,9 @@ func (s *hostSampler) Sample() HostSample {
 				out.CPUPercent = clampPercent(float64(busy) * 100 / float64(dt))
 			}
 		}
-		if proc.total > 0 && s.prevProc.proc > 0 && proc.proc >= s.prevProc.proc {
-			// 进程 CPU：进程占用时间增量 / 墙钟 / 逻辑核数。
-			delta := float64(proc.proc-s.prevProc.proc) / 1e7 // 100ns -> 秒，Windows；Linux 侧已换算为同一单位
-			if proc.total == 1 {
-				delta = float64(proc.proc-s.prevProc.proc) / 100 // Linux 以百分之一秒累计时由读取函数写入 proc.total=1 标记之外
-			}
-			_ = delta
-			out.ProcessCPU = processCPUPercent(s.prevProc, proc, elapsed)
-		} else {
-			out.ProcessCPU = processCPUPercent(s.prevProc, proc, elapsed)
-		}
+		// 各平台 readHostCounters 已将进程 CPU 时间统一为 100ns 单位；
+		// 增量、墙钟与逻辑核数的换算统一由 processCPUPercent 负责。
+		out.ProcessCPU = processCPUPercent(s.prevProc, proc, elapsed)
 		if disk.busyMs >= s.prevDisk.busyMs {
 			out.DiskIOPercent = clampPercent(float64(disk.busyMs-s.prevDisk.busyMs) * 100 / (elapsed * 1000))
 		}

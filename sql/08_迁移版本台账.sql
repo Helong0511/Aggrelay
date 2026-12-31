@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 全量基线：迁移版本台账（由迁移文件 SHA-256 自动生成，禁止手工修改）
--- 目标 PostgreSQL 16 / UTF-8。
+-- 目标 PostgreSQL 18.7 / UTF-8。
 -- ============================================================================
 
 BEGIN;
@@ -15,7 +15,7 @@ INSERT INTO schema_migrations (version, checksum) VALUES
     ('0007_files_soft_delete', '9e0450326e464577d6c127a7cfb9faedb23da64ce4a6099f52534eb702f9ae68'),
     ('0008_files_deleted_at', '8a9e7cb135c593e90669028b31a1d672e526c1a94e6c9f11096b2c5f31410d54'),
     ('0009_upload_sessions', '3201e211c4d219395f0a2fece7ef44f2dd57f576c3f19a905ab3894982343d8f'),
-    ('0010_tasks', '2c15159141b7acb1ee962dad1d3d9c6b513aa912ccf3f5c7addb1440c3e20e92'),
+    ('0010_tasks', 'e6b7edfaa0803feec58913a9786ad1b2397c76df8f0891236594c1538475dbf9'),
     ('0011_event_outbox_webhook_inbox', '5b31d15b896a092a33a36e1bd5d392c77e3f8f30ceec2baab9aab3f3d1fd91fb'),
     ('0012_notifications', 'a4ef76b01fa70f2830ae6cc32ac5df159c69c7a9945ec6a2867b1c2aca0b36a1'),
     ('0013_registration', '6d6a252b3129113d9146e3a99b1f53e037ab722249cd3d7cd8e44e5832ef28ff'),

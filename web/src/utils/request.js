@@ -44,7 +44,11 @@ const api = axios.create({
 
 /** 生成合法的 Idempotency-Key（Aggrelay 要求 8-128 可见 ASCII） */
 function genIdempotencyKey() {
-  return 'ik-' + Date.now().toString(16) + '-' + Math.random().toString(16).slice(2, 10)
+  // 优先使用密码学随机 UUID，消除同毫秒并发碰撞；仅在不支持的环境下降级。
+  const rand = globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID().replace(/-/g, '')
+    : Date.now().toString(16) + Math.random().toString(16).slice(2, 10)
+  return 'ik-' + Date.now().toString(16) + '-' + rand
 }
 
 /** 读取会话令牌（sessionStorage）；兼容旧版 localStorage 残留时立即清除。 */

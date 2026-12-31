@@ -12,12 +12,12 @@ import "context"
 
 // 统一错误码（字符串形态，便于 HTTP 问题详情扩展）。
 const (
-	CodeModuleNotInRelease   = "MODULE_NOT_IN_RELEASE"
-	CodeModuleNotEntitled    = "MODULE_NOT_ENTITLED"
-	CodeModuleNotAssigned    = "MODULE_NOT_ASSIGNED"
-	CodeModuleDisabled       = "MODULE_DISABLED"
-	CodePermissionDenied     = "PERMISSION_DENIED"
-	CodeResourceScopeDenied  = "RESOURCE_SCOPE_DENIED"
+	CodeModuleNotInRelease    = "MODULE_NOT_IN_RELEASE"
+	CodeModuleNotEntitled     = "MODULE_NOT_ENTITLED"
+	CodeModuleNotAssigned     = "MODULE_NOT_ASSIGNED"
+	CodeModuleDisabled        = "MODULE_DISABLED"
+	CodePermissionDenied      = "PERMISSION_DENIED"
+	CodeResourceScopeDenied   = "RESOURCE_SCOPE_DENIED"
 	CodeSubjectContextInvalid = "SUBJECT_CONTEXT_INVALID"
 )
 

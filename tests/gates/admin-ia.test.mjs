@@ -5,6 +5,7 @@
 //               ② 解析 internal/app/app.go 的 permitted() 集合与前端清单做双向比对。
 // 边界：不打开浏览器、不登录真实账号、不调用真实 API，不证明服务端授权正确或真实渲染效果。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir, access } from "node:fs/promises";
 import path from "node:path";
@@ -58,7 +59,7 @@ const web = {
   i18n: await read("web/src/i18n/index.js"),
   request: get("web/src/utils/request.js")
 };
-const appGo = await read("internal/app/app.go");
+const appGo = await appSources();
 const authzGo = await read("internal/authz/authz.go");
 const workflow = await read(".github/workflows/quality.yml");
 const gatesDoc = await read("docs/standards/阶段门禁.md");

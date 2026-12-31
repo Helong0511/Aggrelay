@@ -1,8 +1,9 @@
 # Aggrelay 标准平台 · 全量数据库基线（`sql/`）
 
-> 适用版本：PostgreSQL 16，字符集 UTF-8，数据库时区 UTC。
-> 状态：**已验证** —— G17 静态门禁 131/131 通过；已在真实 PostgreSQL 16.16 独立临时库执行 `install.sql` + `verify.sql`（含幂等重跑），
+> 适用版本：PostgreSQL 18.7，字符集 UTF-8，数据库时区 UTC。
+> 状态：**已验证** —— G17 静态门禁 131/131 通过；原在真实 PostgreSQL 16.16 独立临时库执行 `install.sql` + `verify.sql`（含幂等重跑），
 > 并用 `aggrelay-migrate` 实跑确认「0 应用 / 18 跳过」。完整证据见[全量数据库基线综合验证](../docs/reports/verification/20261207-全量数据库基线验证.md)；测试服务器部署与端到端验证见[用户扩展能力综合验证](../docs/reports/verification/20261207-用户扩展能力综合验证.md)。
+> 2026-12-23 已在本机 PostgreSQL 18.7 复跑：按序执行 `02`～`08` 七个文件（Windows 版 psql 的 `\ir` 不解析中文文件名，故不走 `install.sql`）+ `verify.sql`，全部通过，结构为 46 表 / 118 索引 / 589 约束 / 35 条迁移台账；随后完成管理员引导、健康检查与登录端到端。详见[版本策略 §5](../docs/architecture/版本策略.md)。
 > 事实源唯一：本目录全部 DDL/DML 由 `deploy/migrations/0001~0024` 与 `internal/migrate/migrate.go` 推导或逐字提取，由 **G17 门禁**实时比对，禁止形成第二套 schema 事实源。
 > 母版仓库不固化真实 IP、域名、口令与私钥；示例一律使用 RFC 5737 / RFC 2606 保留值。
 
@@ -54,7 +55,7 @@ deploy/migrations/*.sql  ──(事实源)──>  sql/*.sql  ──(G17 门禁�
 
 ## 3. 前置条件
 
-1. PostgreSQL 16 已安装并运行，`C.UTF-8`（或 `en_US.UTF-8`）locale 可用；`pg_isready` 通过。
+1. PostgreSQL 18.7 已安装并运行，`C.UTF-8`（或 `en_US.UTF-8`）locale 可用；`pg_isready` 通过。**Windows 10/11 的 PostgreSQL 没有 `C.UTF-8`**，需在执行 `01_创建数据库.sql` 时加 `-v db_locale=C`（默认值为 Ubuntu 的 `C.UTF-8`）。
 2. 具备一个可 `CREATE ROLE` / `CREATE DATABASE` 的超级用户会话（通常是 `sudo -u postgres psql -d postgres`）。
 3. 已安装 `psql` 客户端；应用二进制 `aggrelay-migrate`、`aggrelay-bootstrap`、`aggrelay-api` 在目标机就绪。
 4. 已准备强口令（≥16 字符，避免单引号、斜杠、`&`），并确认 `pg_hba.conf` 的认证方式与连接串 `SSLMode` 一致。
@@ -122,6 +123,11 @@ psql -h 127.0.0.1 -p 5432 -U aggrelay_api -d aggrelay \
 → 05_创建函数与触发器.sql → 06_创建脱敏视图.sql
 → 07_初始化数据.sql → 08_迁移版本台账.sql
 ```
+
+> **Windows 10/11 本机差异**：Windows 版 psql 的 `\ir` 无法解析中文文件名（`-f` 直接给中文路径则正常），
+> 所以 Step 2 在 Windows 上不用 `install.sql`，而是按 §2 的顺序逐个执行
+> `02` → `08` 七个文件（每个都带 `-v tenant_id=... -v tenant_slug=default` 与 `-v ON_ERROR_STOP=1`）。
+> 这正是「无域名本机联调」采用的路径，完整命令见[本机运行指南](../docs/deployment/Windows本机无域名运行指南.md)。
 
 **Step 3｜结构验收（必做）**
 
@@ -508,7 +514,7 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 | 基线安装失败 | 修复报错文件后直接重跑 `install.sql`：全部语句幂等（`IF NOT EXISTS` / `ON CONFLICT DO NOTHING` / `DROP CONSTRAINT IF EXISTS` 后重建 / `CREATE OR REPLACE`） |
 | 新增租户 | 插入 `tenants` 后重跑 `07_初始化数据.sql` 补齐角色与策略 |
 | 进程外写 `casbin_rule` | 迁移 / bootstrap / 手工 SQL 都不会同步运行中 API 的内存策略：**迁移 → 重启 API → 再验证**；多实例策略同步仍未实现 |
-| 大表分区 | 只提供模板 `0015_partitioning_template.sql.example`，未在真实 PG16 上执行，启用前需完整回放与压测 |
+| 大表分区 | 只提供模板 `0015_partitioning_template.sql.example`，未在真实 PG18.7 上执行，启用前需完整回放与压测 |
 
 ---
 
@@ -529,12 +535,13 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | `CREATE DATABASE cannot run inside a transaction block` | 把 `01_创建数据库.sql` 包进了事务或用图形客户端整体执行 | 该文件必须单独 `psql -f`，且不加 `BEGIN` |
-| `invalid locale name: "C.UTF-8"` | 目标系统无该 locale | 改成 `en_US.UTF-8`，或去掉 `LC_COLLATE/LC_CTYPE` 两项 |
+| `invalid locale name: "C.UTF-8"` | 目标系统无该 locale（Windows 10/11 常见） | Windows 执行 `psql ... -v db_locale=C -f sql/01_创建数据库.sql`；Linux 可改用 `en_US.UTF-8` |
 | `permission denied to create extension` | 误以为需要 `pgcrypto` | PG13+ 内置 `gen_random_uuid()`，无需扩展 |
 | `aggrelay-migrate` 报「已应用但文件内容已变化」 | 迁移文件被改动，或台账 checksum 过期 | 恢复迁移文件；若确需改迁移则另开新版本并重新生成 `08_迁移版本台账.sql`，G17 会拦截漂移 |
 | 新装后登录 `/auth/me` 角色为空 / 新端点 403 | 进程外写 `casbin_rule` 未同步运行中 API | 重启 API 后重测（见 §14） |
 | `verify.sql` 报「存在 NOT VALID 约束」 | 库由增量迁移升级而来，不是基线安装 | 对历史数据校验后执行 `ALTER TABLE ... VALIDATE CONSTRAINT ...`，或只在基线安装库上验收 |
-| `\ir: could not open file` | 用非 psql 客户端执行 `install.sql` | 必须用 `psql -f`；`\ir` 按脚本所在目录解析 |
+| `\ir: could not open file` | 用非 psql 客户端执行 `install.sql`；或 **Windows 版 psql 无法解析 `\ir` 的中文文件名**（文件实际存在） | 必须用 `psql -f`；Ubuntu 用 `install.sql`；Windows 按 §2 顺序逐个 `psql -f sql/0X_*.sql` 执行，`-f` 直接给中文路径可用 |
+| `COMMENT ON COLUMN <table>.CHECK` 报错 | 生成器把 CHECK 约束关键字误当成列名 | 由 G17-12 门禁锁定：列注释必须指向真实列 |
 
 ---
 
@@ -557,4 +564,4 @@ DDL 执行成功不等于上线成功。完整上线验证还须：`node --test 
 5. `verify.sql` 的清单项数与迁移一致，且 `README.md` 含完整创建方法、SQL 语句与验收命令；
 6. `sql/` 不含真实 IP、真实域名、口令或私钥。
 
-**证据边界**：G17 只做静态比对，不连接数据库、不执行 SQL、不证明 SQL 在 PostgreSQL 16 上执行成功。真实实跑证据由 `verify.sql` 在独立临时库执行并留档；二维码图片、真实 OAuth2 授权码交换与令牌轮换、角色继承 / SoD / 动态菜单 / 数据级权限仍未实现；`go test -race`、真实并发压测、真机 RTL / 屏幕阅读器回归未执行。
+**证据边界**：G17 只做静态比对，不连接数据库、不执行 SQL、不证明 SQL 在 PostgreSQL 18.7 上执行成功。真实实跑证据由 `verify.sql` 在独立临时库执行并留档；二维码图片、真实 OAuth2 授权码交换与令牌轮换、角色继承 / SoD / 动态菜单 / 数据级权限仍未实现；`go test -race`、真实并发压测、真机 RTL / 屏幕阅读器回归未执行。

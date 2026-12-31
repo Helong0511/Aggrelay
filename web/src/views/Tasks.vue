@@ -131,6 +131,7 @@ import { t } from '../i18n'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { Search, Plus, Refresh, View, EditPen, CircleCheck, CircleClose, List } from '@element-plus/icons-vue'
 import api from '../utils/request'
 import { formatDateTime } from '../utils/datetime'
@@ -292,7 +293,10 @@ async function accept(row) {
     await api.post(`/api/v1/tasks/${row.id}/accept`)
     notify.success(t('已验收'))
     reload()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Tasks', 'accept task failed', { error: String(err) })
+  }
 }
 
 async function reject(row) {
@@ -301,7 +305,10 @@ async function reject(row) {
     await api.post(`/api/v1/tasks/${row.id}/reject`)
     notify.success(t('已驳回'))
     reload()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Tasks', 'reject task failed', { error: String(err) })
+  }
 }
 
 async function cancel(row) {
@@ -310,7 +317,10 @@ async function cancel(row) {
     await api.post(`/api/v1/tasks/${row.id}/cancel`)
     notify.success(t('已取消'))
     reload()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Tasks', 'cancel task failed', { error: String(err) })
+  }
 }
 
 onMounted(() => { loadUsers(); reload() })

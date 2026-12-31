@@ -50,42 +50,7 @@
           <p class="hint">{{ $t('状态由服务端过滤；角色筛选仅作用于当前页。') }}</p>
           <p class="hint">{{ $t('平台用户、代理、客户、下游统一在此管理；主体类型筛选仅作用于当前页。') }}</p>
 
-          <div v-if="isSuperAdmin" class="login-lock-panel">
-            <div class="detail-title">{{ $t('临时登录锁定') }}</div>
-            <p class="hint">{{ $t('超级管理员可以查看因登录失败被暂时锁定的账户，并立即解除锁定。') }}</p>
-            <p class="hint">
-              {{ $t('临时锁定的来源 IP 在「登录与注册」的登录锁定页查看和解除。') }}
-              <el-button link type="primary" @click="$router.push('/access?tab=locks')">{{ $t('打开登录锁定') }}</el-button>
-            </p>
-            <div v-if="loginLockError" class="small">{{ $t('加载失败') }}：{{ loginLockError }}</div>
-            <div v-else-if="!loginLocks.length" class="small muted">{{ $t('当前没有临时锁定的账户') }}</div>
-            <el-table v-if="!loginLockError && loginLocks.length" :data="loginLocks" stripe size="small" style="margin-top: 8px">
-              <el-table-column prop="username" :label="$t('用户名')" min-width="140" />
-              <el-table-column prop="failed_login_attempts" :label="$t('登录失败次数')" width="120" />
-              <el-table-column :label="$t('临时登录锁定至')" min-width="180">
-                <template #default="{ row }">{{ fmt(row.locked_until) }}</template>
-              </el-table-column>
-              <el-table-column :label="$t('操作')" width="120">
-                <template #default="{ row }">
-                  <el-button link type="primary" size="small" :loading="unlockingId === row.id" @click="unlockLogin(row)">{{ $t('解除锁定') }}</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <div class="detail-title" style="margin-top: 12px">{{ $t('临时锁定的来源 IP') }}</div>
-            <div v-if="!loginLockError && !loginLockIPs.length" class="small muted">{{ $t('当前没有临时锁定的来源 IP') }}</div>
-            <el-table v-if="!loginLockError && loginLockIPs.length" :data="loginLockIPs" stripe size="small" style="margin-top: 8px">
-              <el-table-column prop="ip" :label="$t('来源 IP')" min-width="140" />
-              <el-table-column prop="failed_login_attempts" :label="$t('登录失败次数')" width="120" />
-              <el-table-column :label="$t('临时登录锁定至')" min-width="180">
-                <template #default="{ row }">{{ fmt(row.locked_until) }}</template>
-              </el-table-column>
-              <el-table-column :label="$t('操作')" width="120">
-                <template #default="{ row }">
-                  <el-button link type="primary" size="small" :loading="unlockingId === row.ip" @click="unlockLoginIP(row)">{{ $t('解除锁定') }}</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
+          <LoginLocksPanel v-if="isSuperAdmin" ref="loginLocksPanel" @unlocked="reloadUsers" />
 
           <div v-if="bulkResult" class="bulk-result">
             <span>{{ $t('批量操作结果：成功 {p0} 人，失败 {p1} 人', { p0: bulkResult.ok, p1: bulkResult.fail }) }}</span>
@@ -396,11 +361,13 @@ import { Search, Plus, Refresh, User, Stamp } from '@element-plus/icons-vue'
 import { t } from '../i18n'
 import api from '../utils/request'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { formatDateTime } from '../utils/datetime'
 import { useAuthStore } from '../stores/auth'
 import { ROLES, ROLE_SOURCE } from '../config/permission-catalog'
 import UserExtensionSettings from '../components/UserExtensionSettings.vue'
 import UserLifecyclePanel from '../components/UserLifecyclePanel.vue'
+import LoginLocksPanel from '../components/LoginLocksPanel.vue'
 
 const VIEW_STORAGE_KEY = 'aggrelay_users_view'
 const auth = useAuthStore()
@@ -408,10 +375,7 @@ const route = useRoute()
 const router = useRouter()
 const canManage = computed(() => auth.can('/api/v1/users', 'POST'))
 const isSuperAdmin = computed(() => (auth.roles || []).includes('admin'))
-const loginLocks = ref([])
-const loginLockIPs = ref([])
-const loginLockError = ref('')
-const unlockingId = ref('')
+const loginLocksPanel = ref(null)
 const detailLockedUntil = ref('')
 const detailLoginLocked = computed(() => {
   if (!detailLockedUntil.value) return false
@@ -525,65 +489,13 @@ function onLifecycleChanged(account) {
   detailForm.status = account.status
   detailLockedUntil.value = account.locked_until || ''
   reloadUsers()
-  loadLoginLocks()
+  loginLocksPanel.value?.load()
 }
 function onLoginUnlocked() {
   detailLockedUntil.value = ''
   if (detailUser.value) detailUser.value = { ...detailUser.value, failed_login_attempts: 0 }
   reloadUsers()
-  loadLoginLocks()
-}
-async function loadLoginLocks() {
-  if (!isSuperAdmin.value) {
-    loginLocks.value = []
-    loginLockIPs.value = []
-    return
-  }
-  loginLockError.value = ''
-  try {
-    const res = await api.get('/api/v1/users/login-locks')
-    loginLocks.value = res.items || []
-    loginLockIPs.value = res.ips || []
-  } catch (err) {
-    loginLocks.value = []
-    loginLockIPs.value = []
-    loginLockError.value = err?.classified?.message || err?.message || t('操作失败')
-  }
-}
-async function unlockLogin(row) {
-  const ok = await notify.confirm(
-    t('确认解除 {p0} 的临时登录锁定？', { p0: row.username }),
-    t('操作确认')
-  )
-  if (!ok) return
-  unlockingId.value = row.id
-  try {
-    await api.post(`/api/v1/users/${row.id}/login-unlock`, {})
-    notify.success(t('已解除临时登录锁定'))
-    await loadLoginLocks()
-    await reloadUsers()
-  } catch {
-    // request.js 已统一提示
-  } finally {
-    unlockingId.value = ''
-  }
-}
-async function unlockLoginIP(row) {
-  const ok = await notify.confirm(
-    t('确认解除来源 {p0} 的临时登录锁定？', { p0: row.ip }),
-    t('操作确认')
-  )
-  if (!ok) return
-  unlockingId.value = row.ip
-  try {
-    await api.post('/api/v1/users/login-ip-unlock', { ip: row.ip })
-    notify.success(t('已解除临时登录锁定'))
-    await loadLoginLocks()
-  } catch {
-    // request.js 已统一提示
-  } finally {
-    unlockingId.value = ''
-  }
+  loginLocksPanel.value?.load()
 }
 function subjectLabel(value) {
   const found = subjectTypes.value.find((item) => item.name === value)
@@ -694,7 +606,7 @@ function goRegPrev() {
 }
 
 function loadCurrent() {
-  if (activeTab.value === 'users') { reloadUsers(); loadLoginLocks(); loadRoles(); loadRoleOptions() }
+  if (activeTab.value === 'users') { reloadUsers(); loginLocksPanel.value?.load(); loadRoles(); loadRoleOptions() }
   else reloadRegs()
 }
 function onTabChange() { syncUrl(); loadCurrent() }
@@ -903,7 +815,10 @@ async function unbind(row) {
     await api.put(`/api/v1/users/${row.id}/roles`, { roles: [] })
     notify.success(t('已移除角色'))
     loadRoles()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Users', 'remove user roles failed', { error: String(err) })
+  }
 }
 async function approve(row) {
   const ok = await notify.confirm(t('通过「{p0}」的注册申请？通过后该用户即可登录。', { p0: row.username }), t('通过注册'), { type: 'success' })
@@ -912,7 +827,10 @@ async function approve(row) {
     await api.post(`/api/v1/registrations/${row.id}/approve`)
     notify.success(t('已通过注册申请'))
     reloadRegs()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Users', 'approve registration failed', { error: String(err) })
+  }
 }
 function openReject(row) {
   rejectId.value = row.id
@@ -932,7 +850,7 @@ async function submitReject() {
   } finally { rejecting.value = false }
 }
 
-onMounted(() => { reloadUsers(); loadLoginLocks(); loadRoles(); loadRoleOptions(); reloadRegs() })
+onMounted(() => { reloadUsers(); loginLocksPanel.value?.load(); loadRoles(); loadRoleOptions(); reloadRegs() })
 </script>
 
 <style scoped>
@@ -942,7 +860,6 @@ onMounted(() => { reloadUsers(); loadLoginLocks(); loadRoles(); loadRoleOptions(
 .filter-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .filter-count { margin-left: auto; }
 .hint { margin: 10px 0 2px; color: var(--fg-muted); font-size: 12px; }
-.login-lock-panel { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
 .bulk-bar, .bulk-result {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   margin-top: 12px; padding: 8px 10px; border: 1px solid var(--border);

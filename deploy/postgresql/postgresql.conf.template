@@ -1,4 +1,4 @@
-# PostgreSQL 16 初始片段；安装到 /etc/postgresql/16/main/conf.d/aggrelay.conf 后验证。
+# PostgreSQL 18.7 初始片段；安装到 /etc/postgresql/18/main/conf.d/aggrelay.conf 后验证。
 # 仅监听本机，远程接入和 TLS 不在当前静态模板范围内。
 listen_addresses = '127.0.0.1'
 port = 5432

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
+
+	"aggrelay/internal/background"
 )
 
 // PostgresStore 是通知的 PostgreSQL 存储。
@@ -144,19 +146,12 @@ DELETE FROM notifications WHERE id IN (
 
 // RunCleanup 循环清理过期通知，直到 ctx 取消。
 func (s *PostgresStore) RunCleanup(ctx context.Context, interval, retention time.Duration, batch int) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			cutoff := time.Now().UTC().Add(-retention)
-			if _, err := s.PurgeBefore(ctx, cutoff, batch); err != nil && !errors.Is(err, context.Canceled) {
-				logx.Errorf("清理过期通知失败: %v", err)
-			}
+	background.RunTickerAfterFirst(ctx, interval, func(ctx context.Context) {
+		cutoff := time.Now().UTC().Add(-retention)
+		if _, err := s.PurgeBefore(ctx, cutoff, batch); err != nil && !errors.Is(err, context.Canceled) {
+			logx.Errorf("清理过期通知失败: %v", err)
 		}
-	}
+	})
 }
 
 type scanner interface {

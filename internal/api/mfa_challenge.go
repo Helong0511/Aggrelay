@@ -1,10 +1,11 @@
-// Package api 的 mfa_challenge.go 完成登录的第二步：用挑战票据 + 谷歌验证码换取访问令牌。
+// mfa_challenge.go 完成登录的第二步：用挑战票据 + 谷歌验证码换取访问令牌。
 //
 // 安全边界：
 //   - 密码校验通过后，若用户开启了谷歌验证码，登录接口只返回 202 与短期挑战票据，
 //     绝不提前签发访问令牌；
 //   - 挑战票据经 HMAC-SHA256 签名、5 分钟有效，并在数据库事务内以 jti 一次性消费；
 //   - 验证码错误统一返回同一消息，避免通过错误差异枚举账号或状态。
+
 package api
 
 import (
@@ -170,7 +171,7 @@ func (h *MFAChallengeHandler) recordDetail(r *http.Request, tenantID, userID, us
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,

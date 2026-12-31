@@ -58,6 +58,7 @@ verify-signatures:
 	bash scripts/linux/verify-signatures.sh $(SECURE_OUT) \
 		--identity "$(IDENTITY)" --issuer "$(ISSUER)" --require
 
-# 全部静态门禁（G1～G17）。
+# 全部静态门禁（G1～G18）与静态契约测试。
+# 引号交给 Node 自身展开 glob，避免 PowerShell/cmd 下通配符不展开导致 Windows 与 Ubuntu 行为不一致。
 gates:
-	node --test tests/gates/*.test.mjs
+	node --test "tests/gates/*.test.mjs" "tests/*.test.mjs" "tests/web/*.test.mjs"

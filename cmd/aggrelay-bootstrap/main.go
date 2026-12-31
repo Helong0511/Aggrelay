@@ -64,7 +64,7 @@ func run() error {
 	}
 	defer func() { _ = pool.Close() }()
 
-	enforcer, err := authz.NewWithAdapter(authz.NewSQLAdapter(pool.DB()))
+	enforcer, err := authz.NewWithAdapter(authz.NewSQLAdapter(ctx, pool.DB()))
 	if err != nil {
 		return err
 	}

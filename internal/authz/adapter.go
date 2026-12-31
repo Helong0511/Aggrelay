@@ -8,6 +8,8 @@ import (
 
 	"github.com/casbin/casbin/v3/model"
 	"github.com/casbin/casbin/v3/persist"
+
+	"aggrelay/internal/db"
 )
 
 // policyColumnCount 固定策略列数，与迁移脚本中的 v0..v5 对齐。
@@ -16,6 +18,7 @@ const policyColumnCount = 6
 // SQLAdapter 将 Casbin 策略持久化到 PostgreSQL 的 casbin_rule 表。
 // 所有租户共用同一张表，租户隔离依赖模型中的 domain 匹配，而非物理分表。
 type SQLAdapter struct {
+	ctx     context.Context
 	db      *sql.DB
 	version *PolicyVersion
 }
@@ -24,8 +27,10 @@ type SQLAdapter struct {
 var _ persist.Adapter = (*SQLAdapter)(nil)
 
 // NewSQLAdapter 使用进程内唯一连接池构造策略适配器。
-func NewSQLAdapter(db *sql.DB) *SQLAdapter {
-	return &SQLAdapter{db: db, version: NewPolicyVersion(db)}
+// ctx 来自启动/同步链路，用于为 Casbin 无 ctx 的 Adapter 接口提供可取消、
+// 可携带追踪信息的 I/O 上下文；不得传入 nil。
+func NewSQLAdapter(ctx context.Context, db *sql.DB) *SQLAdapter {
+	return &SQLAdapter{ctx: ctx, db: db, version: NewPolicyVersion(db)}
 }
 
 // PolicyVersion 返回适配器使用的数据库版本存储。
@@ -35,7 +40,7 @@ const loadPolicyQuery = `SELECT ptype, v0, v1, v2, v3, v4, v5 FROM casbin_rule O
 
 // LoadPolicy 从数据库加载全部策略到模型。空表视为没有任何策略，返回 nil。
 func (a *SQLAdapter) LoadPolicy(m model.Model) error {
-	rows, err := a.db.QueryContext(context.Background(), loadPolicyQuery)
+	rows, err := a.db.QueryContext(a.ctx, loadPolicyQuery)
 	if err != nil {
 		return fmt.Errorf("加载 Casbin 策略失败: %w", err)
 	}
@@ -70,7 +75,7 @@ func (a *SQLAdapter) LoadPolicy(m model.Model) error {
 // SavePolicy 在单个事务内「清空 + 重写」全部策略，保证并发读者不会看到半套策略。
 // 失败路径依靠 defer Rollback 回滚已写入的行，Commit 成功后的 Rollback 无副作用。
 func (a *SQLAdapter) SavePolicy(m model.Model) error {
-	ctx := context.Background()
+	ctx := a.ctx
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("开启策略保存事务失败: %w", err)
@@ -81,16 +86,40 @@ func (a *SQLAdapter) SavePolicy(m model.Model) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM casbin_rule`); err != nil {
 		return fmt.Errorf("清空 Casbin 策略失败: %w", err)
 	}
+	// 按 ptype 分组批量写入：策略数量 n 时往返次数恒定为 p/g 分组数（≤2），
+	// 而非逐条 Exec 的 n 次。
 	for _, sec := range []string{"p", "g"} {
 		for ptype, ast := range m[sec] {
+			if len(ast.Policy) == 0 {
+				continue
+			}
+			cols := [policyColumnCount + 1][]string{
+				make([]string, 0, len(ast.Policy)),
+				make([]string, 0, len(ast.Policy)),
+				make([]string, 0, len(ast.Policy)),
+				make([]string, 0, len(ast.Policy)),
+				make([]string, 0, len(ast.Policy)),
+				make([]string, 0, len(ast.Policy)),
+				make([]string, 0, len(ast.Policy)),
+			}
 			for _, rule := range ast.Policy {
 				args, err := buildInsertArgs(ptype, rule)
 				if err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, insertPolicyQuery, args...); err != nil {
-					return fmt.Errorf("保存 Casbin 策略失败: %w", err)
+				for i, arg := range args {
+					value, ok := arg.(string)
+					if !ok {
+						return fmt.Errorf("Casbin 策略字段类型异常: 列 %d", i)
+					}
+					cols[i] = append(cols[i], value)
 				}
+			}
+			if _, err := tx.ExecContext(ctx, batchInsertPoliciesQuery,
+				db.TextArray(cols[0]), db.TextArray(cols[1]), db.TextArray(cols[2]),
+				db.TextArray(cols[3]), db.TextArray(cols[4]), db.TextArray(cols[5]),
+				db.TextArray(cols[6])); err != nil {
+				return fmt.Errorf("保存 Casbin 策略失败: %w", err)
 			}
 		}
 	}
@@ -106,13 +135,18 @@ func (a *SQLAdapter) SavePolicy(m model.Model) error {
 const insertPolicyQuery = `INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
 VALUES ($1, $2, $3, $4, $5, $6, $7)`
 
+const batchInsertPoliciesQuery = `INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
+SELECT ptype, v0, v1, v2, v3, v4, v5
+FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+  AS t(ptype, v0, v1, v2, v3, v4, v5)`
+
 // AddPolicy 增量写入单条策略，对应 Casbin 的 Auto-Save。
 func (a *SQLAdapter) AddPolicy(_ string, ptype string, rule []string) error {
 	args, err := buildInsertArgs(ptype, rule)
 	if err != nil {
 		return err
 	}
-	if err := a.execVersioned(context.Background(), insertPolicyQuery, args...); err != nil {
+	if err := a.execVersioned(a.ctx, insertPolicyQuery, args...); err != nil {
 		return fmt.Errorf("新增 Casbin 策略失败: %w", err)
 	}
 	return nil
@@ -122,7 +156,7 @@ func (a *SQLAdapter) AddPolicy(_ string, ptype string, rule []string) error {
 func (a *SQLAdapter) RemovePolicy(_ string, ptype string, rule []string) error {
 	condition, args := buildMatchCondition(ptype, 0, rule)
 	query := `DELETE FROM casbin_rule WHERE ` + condition
-	if err := a.execVersioned(context.Background(), query, args...); err != nil {
+	if err := a.execVersioned(a.ctx, query, args...); err != nil {
 		return fmt.Errorf("删除 Casbin 策略失败: %w", err)
 	}
 	return nil
@@ -132,7 +166,7 @@ func (a *SQLAdapter) RemovePolicy(_ string, ptype string, rule []string) error {
 func (a *SQLAdapter) RemoveFilteredPolicy(_ string, ptype string, fieldIndex int, fieldValues ...string) error {
 	condition, args := buildMatchCondition(ptype, fieldIndex, fieldValues)
 	query := `DELETE FROM casbin_rule WHERE ` + condition
-	if err := a.execVersioned(context.Background(), query, args...); err != nil {
+	if err := a.execVersioned(a.ctx, query, args...); err != nil {
 		return fmt.Errorf("按条件删除 Casbin 策略失败: %w", err)
 	}
 	return nil

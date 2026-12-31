@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 一键安装（目标库内执行）
--- 目标 PostgreSQL 16 / UTF-8 / UTC。
+-- 目标 PostgreSQL 18.7 / UTF-8 / UTC。
 --
 -- 【前置】已由 01_创建数据库.sql 创建角色与数据库；本文件不含 CREATE DATABASE。
 -- 【执行】在 sql/ 目录内或任何目录执行均可（使用 \ir 相对本脚本所在目录解析）：
@@ -44,5 +44,5 @@ SELECT CASE WHEN current_database() IN ('postgres', 'template0', 'template1')
 \echo '=== install.sql 完成 ==='
 \echo '必须继续执行：psql -f sql/verify.sql  做结构验收'
 \echo '创建首个超级管理员账号（二选一，勿手写明文口令）：'
-\echo '  1) 推荐：./aggrelay-bootstrap -config ... -tenant-id <UUID> -username admin -password ''<强口令>'' -role admin'
+\echo '  1) 推荐：./aggrelay-bootstrap -config ... -tenant <UUID> -username admin -role admin -password-stdin（口令由 stdin 输入）'
 \echo '  2) SQL：先生成 Argon2id 哈希，再 psql -v admin_password_hash=... -f sql/09_创建超级管理员.sql'

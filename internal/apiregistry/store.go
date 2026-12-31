@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logx"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -296,7 +297,10 @@ WHERE k.key_id = $1`, keyID).
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(secret)) != nil {
 		return nil, ErrUnauthorized
 	}
-	_, _ = s.db.ExecContext(ctx, `UPDATE api_endpoint_keys SET last_used_at = now() WHERE key_id = $1`, keyID)
+	// 最后使用时间仅用于运维统计，写库失败不阻断已通过认证的调用，但需告警。
+	if _, err := s.db.ExecContext(ctx, `UPDATE api_endpoint_keys SET last_used_at = now() WHERE key_id = $1`, keyID); err != nil {
+		logx.WithContext(ctx).Errorf("更新开放 API 密钥使用时间失败: %v", err)
+	}
 	row := s.db.QueryRowContext(ctx, endpointSelect+` WHERE id = $1::uuid`, endpointID)
 	return scanEndpoint(row)
 }
@@ -339,10 +343,13 @@ func AssertCallable(ep *Endpoint, clientIP string, now time.Time) error {
 
 // LogRequest 写入请求日志。
 func (s *Store) LogRequest(ctx context.Context, tenantID, endpointID, requestID, clientIP, result, reason string, status int) {
-	_, _ = s.db.ExecContext(ctx, `
+	// 请求日志为旁路审计，失败不影响已完成的开放 API 响应，但需告警。
+	if _, err := s.db.ExecContext(ctx, `
 INSERT INTO api_endpoint_request_logs (tenant_id, endpoint_id, request_id, client_ip, status_code, result, reason)
 VALUES ($1::uuid, $2::uuid, $3, NULLIF($4, '')::inet, $5, $6, $7)`,
-		tenantID, endpointID, truncate(requestID, 128), clientIP, status, result, truncate(reason, 500))
+		tenantID, endpointID, truncate(requestID, 128), clientIP, status, result, truncate(reason, 500)); err != nil {
+		logx.WithContext(ctx).Errorf("写入开放 API 请求日志失败: %v", err)
+	}
 }
 
 func validateCreate(in *CreateInput) error {

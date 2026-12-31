@@ -8,14 +8,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
+// Store 持久化资源调度决策记录，并限制内存中的历史样本条数。
 type Store struct {
 	db  *sql.DB
 	mu  sync.Mutex
 	mem []Record
 }
 
+// NewStore 构造资源调度记录存储。
 func NewStore(db *sql.DB) *Store {
 	return &Store{db: db, mem: make([]Record, 0, 64)}
 }
@@ -41,11 +44,14 @@ func (s *Store) Save(ctx context.Context, rec Record) Record {
 	after, _ := json.Marshal(rec.After)
 	applied, _ := json.Marshal(rec.Applied)
 	effect, _ := json.Marshal(rec.Effect)
-	_, _ = s.db.ExecContext(ctx, `
+	// 决策记录写库失败不阻断调度（内存记录已更新），但必须告警，避免监控盲区。
+	if _, err := s.db.ExecContext(ctx, `
 INSERT INTO resource_schedule_logs
     (id, profile, direction, reason, trigger_snapshot, before_alloc, after_alloc, applied, effect, rolled_back, created_at)
 VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11)`,
-		rec.ID, rec.Profile, rec.Direction, rec.Reason, string(trigger), string(before), string(after), string(applied), string(effect), rec.RolledBack, rec.CreatedAt)
+		rec.ID, rec.Profile, rec.Direction, rec.Reason, string(trigger), string(before), string(after), string(applied), string(effect), rec.RolledBack, rec.CreatedAt); err != nil {
+		logx.WithContext(ctx).Errorf("写入资源调度决策日志失败: %v", err)
+	}
 	return rec
 }
 
@@ -65,10 +71,13 @@ func (s *Store) UpdateEffect(ctx context.Context, id string, effect Effect, roll
 	}
 	payload, _ := json.Marshal(effect)
 	afterJSON, _ := json.Marshal(after)
-	_, _ = s.db.ExecContext(ctx, `
+	// 效果回写失败不回滚已生效的资源配额，但需记录错误供对账。
+	if _, err := s.db.ExecContext(ctx, `
 UPDATE resource_schedule_logs
 SET effect = $2::jsonb, rolled_back = $3, after_alloc = $4::jsonb
-WHERE id = $1::uuid`, id, string(payload), rolledBack, string(afterJSON))
+WHERE id = $1::uuid`, id, string(payload), rolledBack, string(afterJSON)); err != nil {
+		logx.WithContext(ctx).Errorf("回写资源调度执行效果失败: %v", err)
+	}
 }
 
 func (s *Store) List(ctx context.Context, limit int) []Record {
@@ -88,13 +97,22 @@ LIMIT $1`, limit)
 				var rec Record
 				var trigger, before, after, applied, effect []byte
 				if err := rows.Scan(&rec.ID, &rec.Profile, &rec.Direction, &rec.Reason, &trigger, &before, &after, &applied, &effect, &rec.RolledBack, &rec.CreatedAt); err != nil {
+					logx.Errorf("扫描资源调度记录失败，跳过该行: %v", err)
 					continue
 				}
-				_ = json.Unmarshal(trigger, &rec.Trigger)
-				_ = json.Unmarshal(before, &rec.Before)
-				_ = json.Unmarshal(after, &rec.After)
-				_ = json.Unmarshal(applied, &rec.Applied)
-				_ = json.Unmarshal(effect, &rec.Effect)
+				decodeRecordJSON := func(label string, raw []byte, dst any) {
+					if len(raw) == 0 {
+						return
+					}
+					if err := json.Unmarshal(raw, dst); err != nil {
+						logx.Errorf("解析资源调度记录 %s 的 %s 失败: %v", rec.ID, label, err)
+					}
+				}
+				decodeRecordJSON("trigger", trigger, &rec.Trigger)
+				decodeRecordJSON("before", before, &rec.Before)
+				decodeRecordJSON("after", after, &rec.After)
+				decodeRecordJSON("applied", applied, &rec.Applied)
+				decodeRecordJSON("effect", effect, &rec.Effect)
 				out = append(out, rec)
 			}
 			if len(out) > 0 {
@@ -119,9 +137,16 @@ func (s *Store) QueueBacklog(ctx context.Context) (outbox, tasks, uploads, sched
 	if s == nil || s.db == nil {
 		return 0, 0, 0, 0
 	}
-	_ = s.db.QueryRowContext(ctx, `SELECT count(*) FROM sys_event_outbox WHERE event_status IN ('pending', 'failed')`).Scan(&outbox)
-	_ = s.db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE status IN ('pending', 'submitted')`).Scan(&tasks)
-	_ = s.db.QueryRowContext(ctx, `SELECT count(*) FROM upload_sessions WHERE status IN ('uploading', 'merging')`).Scan(&uploads)
-	_ = s.db.QueryRowContext(ctx, `SELECT count(*) FROM scheduler_job_runs WHERE status = 'running'`).Scan(&sched)
+	countBacklog := func(label, query string) int64 {
+		var n int64
+		if err := s.db.QueryRowContext(ctx, query).Scan(&n); err != nil {
+			logx.Errorf("查询%s积压量失败，按 0 降级: %v", label, err)
+		}
+		return n
+	}
+	outbox = countBacklog("事件队列", `SELECT count(*) FROM sys_event_outbox WHERE event_status IN ('pending', 'failed')`)
+	tasks = countBacklog("任务队列", `SELECT count(*) FROM tasks WHERE status IN ('pending', 'submitted')`)
+	uploads = countBacklog("上传会话", `SELECT count(*) FROM upload_sessions WHERE status IN ('uploading', 'merging')`)
+	sched = countBacklog("定时任务", `SELECT count(*) FROM scheduler_job_runs WHERE status = 'running'`)
 	return
 }

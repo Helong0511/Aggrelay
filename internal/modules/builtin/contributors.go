@@ -108,7 +108,7 @@ func systemOpenAPIModule() module.Module {
 			{Object: "/api/v1/open-api/endpoints", Action: "DELETE", Code: "system:openapi:delete", Label: "开放 API 删除"},
 		},
 		menus: []module.MenuSpec{
-			{Path: "/open-api", LabelKey: "openApi", Permission: "/api/v1/open-api/endpoints|GET"},
+			{Path: "/open-api", LabelKey: "openAPI", Permission: "/api/v1/open-api/endpoints|GET"},
 		},
 	}
 }

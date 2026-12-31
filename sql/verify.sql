@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 安装后结构验收
--- 目标 PostgreSQL 16 / UTF-8 / UTC。
+-- 目标 PostgreSQL 18.7 / UTF-8 / UTC。
 --
 -- 【用法】psql -h <host> -U <db_user> -d <db_name> -f sql/verify.sql
 --  配合 \set ON_ERROR_STOP on，任一断言失败即以非零退出码结束，可直接用于 CI / 上线门禁。

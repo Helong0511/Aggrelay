@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 02 创建表与字段
--- 目标 PostgreSQL 16 / UTF-8 / UTC。
+-- 目标 PostgreSQL 18.7 / UTF-8 / UTC。
 --
 -- 【事实源】deploy/migrations/0001~0024 的「最终态」合并，不是历史重放：
 --   · 0007 先建 files_status_check('active') 再改成 ('active','deleted')，此处直接采用最终值；
@@ -953,7 +953,6 @@ COMMENT ON COLUMN security_events.client_ip IS '客户端 IP';
 COMMENT ON COLUMN security_events.user_agent IS 'User-Agent';
 COMMENT ON COLUMN security_events.request_id IS '请求关联 ID';
 COMMENT ON COLUMN security_events.created_at IS '事件时间';
-COMMENT ON COLUMN security_events.CHECK IS 'security_events.CHECK 字段';
 
 COMMENT ON TABLE files IS '文件元数据表：对象键由服务端生成；支持逻辑删除';
 COMMENT ON COLUMN files.id IS '文件主键 UUID';
@@ -983,8 +982,6 @@ COMMENT ON COLUMN upload_sessions.created_at IS '创建时间';
 COMMENT ON COLUMN upload_sessions.updated_at IS '更新时间';
 COMMENT ON COLUMN upload_sessions.expires_at IS '过期时间';
 COMMENT ON COLUMN upload_sessions.completed_file_id IS '合并完成后的 files.id';
-COMMENT ON COLUMN upload_sessions.CHECK IS 'upload_sessions.CHECK 字段';
-COMMENT ON COLUMN upload_sessions.CHECK IS 'upload_sessions.CHECK 字段';
 
 COMMENT ON TABLE upload_parts IS '分片上传分片记录：按 upload_id + part_index 唯一';
 COMMENT ON COLUMN upload_parts.upload_id IS '所属上传会话 UUID';
@@ -1005,7 +1002,6 @@ COMMENT ON COLUMN tasks.due_at IS '截止时间';
 COMMENT ON COLUMN tasks.created_at IS '创建时间';
 COMMENT ON COLUMN tasks.updated_at IS '更新时间';
 COMMENT ON COLUMN tasks.version IS '乐观锁版本号';
-COMMENT ON COLUMN tasks.CHECK IS 'tasks.CHECK 字段';
 
 COMMENT ON TABLE task_receipts IS '任务回执表：负责人提交的执行说明';
 COMMENT ON COLUMN task_receipts.id IS '回执 UUID';
@@ -1014,7 +1010,6 @@ COMMENT ON COLUMN task_receipts.task_id IS '所属任务 UUID';
 COMMENT ON COLUMN task_receipts.submitter_user_id IS '提交人 UUID';
 COMMENT ON COLUMN task_receipts.content IS '回执正文';
 COMMENT ON COLUMN task_receipts.created_at IS '提交时间';
-COMMENT ON COLUMN task_receipts.REFERENCES IS 'task_receipts.REFERENCES 字段';
 
 COMMENT ON TABLE sys_event_outbox IS '可靠事件 Outbox：本进程产生的待投递事件';
 COMMENT ON COLUMN sys_event_outbox.id IS '事件 UUID';
@@ -1036,7 +1031,6 @@ COMMENT ON COLUMN sys_event_outbox.last_error IS '最近一次错误信息';
 COMMENT ON COLUMN sys_event_outbox.occurred_at IS '业务发生时间';
 COMMENT ON COLUMN sys_event_outbox.created_at IS '入队时间';
 COMMENT ON COLUMN sys_event_outbox.delivered_at IS '成功投递时间';
-COMMENT ON COLUMN sys_event_outbox.CHECK IS 'sys_event_outbox.CHECK 字段';
 
 COMMENT ON TABLE sys_event_inbox IS '可靠事件 Inbox：外部/内部已消费事件去重';
 COMMENT ON COLUMN sys_event_inbox.id IS '记录 UUID';
@@ -1051,7 +1045,6 @@ COMMENT ON COLUMN sys_event_inbox.event_status IS 'sys_event_inbox.event_status 
 COMMENT ON COLUMN sys_event_inbox.received_at IS '接收时间';
 COMMENT ON COLUMN sys_event_inbox.processed_at IS '处理完成时间';
 COMMENT ON COLUMN sys_event_inbox.last_error IS 'sys_event_inbox.last_error 字段';
-COMMENT ON COLUMN sys_event_inbox.CHECK IS 'sys_event_inbox.CHECK 字段';
 
 COMMENT ON TABLE sys_webhook_inbox IS 'Webhook 入站去重表：防止外部回调重复处理';
 COMMENT ON COLUMN sys_webhook_inbox.id IS '记录 UUID';
@@ -1078,7 +1071,6 @@ COMMENT ON COLUMN notifications.status IS 'unread/read';
 COMMENT ON COLUMN notifications.source_event_id IS 'notifications.source_event_id 字段';
 COMMENT ON COLUMN notifications.created_at IS '创建时间';
 COMMENT ON COLUMN notifications.read_at IS '已读时间';
-COMMENT ON COLUMN notifications.CHECK IS 'notifications.CHECK 字段';
 
 COMMENT ON TABLE registration_requests IS '开放注册申请表：审批通过后才创建 users 账号';
 COMMENT ON COLUMN registration_requests.id IS '申请 UUID';
@@ -1122,8 +1114,6 @@ COMMENT ON COLUMN permission_catalog.enabled IS '是否在矩阵中展示';
 COMMENT ON COLUMN permission_catalog.sort_order IS '排序';
 COMMENT ON COLUMN permission_catalog.created_at IS '创建时间';
 COMMENT ON COLUMN permission_catalog.updated_at IS '更新时间';
-COMMENT ON COLUMN permission_catalog.CHECK IS 'permission_catalog.CHECK 字段';
-COMMENT ON COLUMN permission_catalog.CHECK IS 'permission_catalog.CHECK 字段';
 
 COMMENT ON TABLE user_mfa IS '用户谷歌验证（TOTP）状态：密钥密文 + 恢复码哈希';
 COMMENT ON COLUMN user_mfa.user_id IS '用户 UUID（主键之一）';
@@ -1141,15 +1131,12 @@ COMMENT ON COLUMN user_mfa.locked_until IS '验证锁定截止时间';
 COMMENT ON COLUMN user_mfa.recovery_codes IS '恢复码 SHA-256 摘要数组（不可回看明文）';
 COMMENT ON COLUMN user_mfa.created_at IS '创建时间';
 COMMENT ON COLUMN user_mfa.updated_at IS '更新时间';
-COMMENT ON COLUMN user_mfa.CHECK IS 'user_mfa.CHECK 字段';
-COMMENT ON COLUMN user_mfa.CHECK IS 'user_mfa.CHECK 字段';
 
 COMMENT ON TABLE user_mfa_challenge_jtis IS 'MFA 登录挑战 jti 已用表：防止短期票据重放换取访问令牌';
 COMMENT ON COLUMN user_mfa_challenge_jtis.user_id IS '用户 UUID';
 COMMENT ON COLUMN user_mfa_challenge_jtis.tenant_id IS '租户 UUID';
 COMMENT ON COLUMN user_mfa_challenge_jtis.jti IS '挑战票据唯一 ID';
 COMMENT ON COLUMN user_mfa_challenge_jtis.used_at IS '消费时间';
-COMMENT ON COLUMN user_mfa_challenge_jtis.CHECK IS 'user_mfa_challenge_jtis.CHECK 字段';
 
 COMMENT ON TABLE external_identity_providers IS '第三方登录平台目录：端点为示例域，真实密钥不入库';
 COMMENT ON COLUMN external_identity_providers.id IS 'external_identity_providers.id 字段';
@@ -1166,7 +1153,6 @@ COMMENT ON COLUMN external_identity_providers.config IS 'external_identity_provi
 COMMENT ON COLUMN external_identity_providers.sort_order IS '排序';
 COMMENT ON COLUMN external_identity_providers.created_at IS '创建时间';
 COMMENT ON COLUMN external_identity_providers.updated_at IS '更新时间';
-COMMENT ON COLUMN external_identity_providers.CHECK IS 'external_identity_providers.CHECK 字段';
 
 COMMENT ON TABLE user_external_identities IS '用户与第三方账号绑定及公开资料快照';
 COMMENT ON COLUMN user_external_identities.id IS '绑定记录 UUID';
@@ -1188,10 +1174,6 @@ COMMENT ON COLUMN user_external_identities.status IS '绑定状态';
 COMMENT ON COLUMN user_external_identities.created_at IS '创建时间';
 COMMENT ON COLUMN user_external_identities.updated_at IS '更新时间';
 COMMENT ON COLUMN user_external_identities.deleted_at IS '解绑/软删除时间';
-COMMENT ON COLUMN user_external_identities.CHECK IS 'user_external_identities.CHECK 字段';
-COMMENT ON COLUMN user_external_identities.CHECK IS 'user_external_identities.CHECK 字段';
-COMMENT ON COLUMN user_external_identities.CHECK IS 'user_external_identities.CHECK 字段';
-COMMENT ON COLUMN user_external_identities.CHECK IS 'user_external_identities.CHECK 字段';
 
 COMMENT ON TABLE platform_modules IS '平台模块目录：编码、版本与 Features 映射；不等于租户授权';
 COMMENT ON COLUMN platform_modules.code IS '模块编码主键';

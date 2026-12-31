@@ -36,3 +36,9 @@ func DetachedContext(r *http.Request, timeout time.Duration) (context.Context, c
 	}
 	return DetachedFrom(r.Context(), timeout)
 }
+
+// DetachedAuditContext 为请求后收尾工作提供统一的 2 秒独立超时上下文。
+// 调用方需自行 defer cancel()；需要不同预算时仍可调用 DetachedContext 显式覆盖。
+func DetachedAuditContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return DetachedContext(r, defaultDetachedTimeout)
+}

@@ -77,6 +77,8 @@ jobs:
         run: node --test tests/gates/acceptance-matrix.test.mjs
       - name: 前端幂等键重试复用门禁
         run: node --test tests/web/idempotency-key.test.mjs
+      - name: 仓库根静态契约测试（防止拆分重构绕过门禁）
+        run: node --test "tests/*.test.mjs"
       - name: 明确证据边界
         run: echo "Static gates passed; native Ubuntu service validation and full G3 remain unexecuted."
 

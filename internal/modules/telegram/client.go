@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,6 +20,33 @@ var (
 	chatIDPattern = regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$`)
 	tokenPattern  = regexp.MustCompile(`^[0-9]{5,20}:[A-Za-z0-9_-]{20,128}$`)
 )
+
+// officialAPIHost 是 Telegram Bot API 默认主机；其它主机必须由运维显式登记为可信代理。
+const officialAPIHost = "api.telegram.org"
+
+// trustedAPIHostsEnv 允许显式声明可信自建代理主机（逗号分隔），仍须通过 SSRF 检查。
+const trustedAPIHostsEnv = "AGGRELAY_TELEGRAM_TRUSTED_API_HOSTS"
+
+// redactToken 抹去文本中可能出现的 Bot Token，防止 URL 进入错误信息或追踪日志。
+func redactToken(text, token string) string {
+	if token == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, token, "***REDACTED***")
+}
+
+func trustedAPIHost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == officialAPIHost {
+		return true
+	}
+	for _, item := range strings.Split(os.Getenv(trustedAPIHostsEnv), ",") {
+		if strings.EqualFold(strings.TrimSpace(item), host) && host != "" {
+			return true
+		}
+	}
+	return false
+}
 
 func validateSettings(chatID, apiBase, parseMode, threadID string) error {
 	if chatID != "" && !chatIDPattern.MatchString(chatID) {
@@ -69,6 +98,11 @@ func (s *Service) guardRemote(ctx context.Context, apiBase string) error {
 		return ErrInvalidArgument
 	}
 	host := u.Hostname()
+	// Bot Token 出现在 URL path 中：默认只送往官方主机，防止 SSRF 白名单过宽
+	// 把凭据送到不可信的外部代理或日志采集点。
+	if !trustedAPIHost(host) {
+		return ErrInvalidArgument
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if blockedIP(ip) {
 			return ErrInvalidArgument
@@ -118,7 +152,7 @@ func (s *Service) sendText(ctx context.Context, cfg *Settings, token, text strin
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("构造 Telegram 请求失败: %s", redactToken(err.Error(), token))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.httpClient.Do(req)
@@ -195,49 +229,48 @@ func (s *Service) discoverChatID(ctx context.Context, apiBase, token string) str
 		return ""
 	}
 	var parsed struct {
-		OK     bool `json:"ok"`
-		Result []struct {
-			Message *struct {
-				Chat struct {
-					ID int64 `json:"id"`
-				} `json:"chat"`
-			} `json:"message"`
-			ChannelPost *struct {
-				Chat struct {
-					ID int64 `json:"id"`
-				} `json:"chat"`
-			} `json:"channel_post"`
-			MyChatMember *struct {
-				Chat struct {
-					ID int64 `json:"id"`
-				} `json:"chat"`
-			} `json:"my_chat_member"`
-			CallbackQuery *struct {
-				Message *struct {
-					Chat struct {
-						ID int64 `json:"id"`
-					} `json:"chat"`
-				} `json:"message"`
-			} `json:"callback_query"`
-		} `json:"result"`
+		OK     bool             `json:"ok"`
+		Result []telegramUpdate `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil || !parsed.OK {
 		return ""
 	}
 	for i := len(parsed.Result) - 1; i >= 0; i-- {
 		item := parsed.Result[i]
-		switch {
-		case item.Message != nil && item.Message.Chat.ID != 0:
-			return fmt.Sprintf("%d", item.Message.Chat.ID)
-		case item.ChannelPost != nil && item.ChannelPost.Chat.ID != 0:
-			return fmt.Sprintf("%d", item.ChannelPost.Chat.ID)
-		case item.MyChatMember != nil && item.MyChatMember.Chat.ID != 0:
-			return fmt.Sprintf("%d", item.MyChatMember.Chat.ID)
-		case item.CallbackQuery != nil && item.CallbackQuery.Message != nil && item.CallbackQuery.Message.Chat.ID != 0:
-			return fmt.Sprintf("%d", item.CallbackQuery.Message.Chat.ID)
+		for _, msg := range []*telegramChatMessage{item.Message, item.ChannelPost, item.MyChatMember} {
+			if id := chatIDOf(msg); id != "" {
+				return id
+			}
+		}
+		if item.CallbackQuery != nil {
+			if id := chatIDOf(item.CallbackQuery.Message); id != "" {
+				return id
+			}
 		}
 	}
 	return ""
+}
+
+type telegramChatMessage struct {
+	Chat struct {
+		ID int64 `json:"id"`
+	} `json:"chat"`
+}
+
+type telegramUpdate struct {
+	Message       *telegramChatMessage `json:"message"`
+	ChannelPost   *telegramChatMessage `json:"channel_post"`
+	MyChatMember  *telegramChatMessage `json:"my_chat_member"`
+	CallbackQuery *struct {
+		Message *telegramChatMessage `json:"message"`
+	} `json:"callback_query"`
+}
+
+func chatIDOf(msg *telegramChatMessage) string {
+	if msg == nil || msg.Chat.ID == 0 {
+		return ""
+	}
+	return strconv.FormatInt(msg.Chat.ID, 10)
 }
 
 func newHTTPClient() *http.Client {

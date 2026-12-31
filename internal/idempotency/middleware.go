@@ -18,6 +18,7 @@ import (
 
 	"aggrelay/internal/audit"
 	"aggrelay/internal/auth"
+	"aggrelay/internal/background"
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/i18n"
 	"aggrelay/internal/metrics"
@@ -185,7 +186,7 @@ func (m *Middleware) recordConflict(r *http.Request, claims *auth.Claims, scope,
 	if m.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,
@@ -211,7 +212,7 @@ func RunCleanup(ctx context.Context, store Store, interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultCleanupInterval
 	}
-	cleanup := func() {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		removed, err := store.DeleteExpired(ctx, time.Now(), DefaultCleanupBatch)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -222,22 +223,7 @@ func RunCleanup(ctx context.Context, store Store, interval time.Duration) {
 		if removed > 0 {
 			logx.Infof("清理过期幂等记录 %d 条", removed)
 		}
-	}
-	cleanup()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			cleanup()
-		}
-	}
+	})
 }
 
 func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {

@@ -3,6 +3,7 @@
 // 分布式锁与连接客户端、安全边界。静态断言 + 真实执行的 Go 单测由 CI 分别承担。
 // 边界：不连接真实 PostgreSQL / Redis / Sentinel，不证明生产并发行为。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile, access } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +22,7 @@ const redisLimiter = await read("internal/ratelimit/redis_limiter.go");
 const client = await read("internal/cache/redis.go");
 const guard = await read("internal/cache/guard.go");
 const guardTest = await read("internal/cache/guard_test.go");
-const appGo = await read("internal/app/app.go");
+const appGo = await appSources();
 const idempotency = await read("internal/idempotency/middleware.go");
 const spec = await read("docs/standards/并发缓存与分页一致性规范.md");
 const workflow = await read(".github/workflows/quality.yml");

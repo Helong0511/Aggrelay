@@ -75,6 +75,7 @@
 import { t } from '../i18n'
 import { ref, onMounted } from 'vue'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { Check, Refresh, Bell } from '@element-plus/icons-vue'
 import api from '../utils/request'
 import { formatDateTime } from '../utils/datetime'
@@ -135,7 +136,10 @@ async function markRead(n) {
     n.read_at = new Date().toISOString()
     if (unreadCount.value > 0) unreadCount.value -= 1
     notify.success(t('已标记为已读'))
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Notifications', 'mark notification read failed', { error: String(err) })
+  }
 }
 
 async function openDetail(n) {
@@ -148,11 +152,21 @@ async function markAll() {
   marking.value = true
   try {
     const unread = items.value.filter(n => !n.read_at)
+    let failed = 0
     for (const n of unread) {
-      try { await api.post(`/api/v1/notifications/${n.id}/read`) } catch {}
+      try {
+        await api.post(`/api/v1/notifications/${n.id}/read`)
+      } catch (err) {
+        failed += 1
+        logger.warn('Notifications', 'batch mark read failed', { id: n.id, error: String(err) })
+      }
     }
-    unreadCount.value = 0
-    notify.success(t('当前页通知已全部标记为已读'))
+    unreadCount.value = Math.max(0, unreadCount.value - (unread.length - failed))
+    if (failed === 0) {
+      notify.success(t('当前页通知已全部标记为已读'))
+    } else {
+      notify.warning(t('有 {p0} 条通知标记失败，请重试', { p0: failed }))
+    }
     reload()
   } finally { marking.value = false }
 }

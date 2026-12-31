@@ -3,7 +3,7 @@
 // 模块是否编译进进程，与某个租户是否有权使用该模块，是两个独立概念。
 // 本包只负责前者（注册与依赖）；租户授权见 platform/entitlement。
 //
-// V2.0：在 Meta 之外提供可选接口（Routes / Permissions / Menus / Tasks / Lifecycle），
+// 在 Meta 之外提供可选接口（Routes / Permissions / Menus / Tasks / Lifecycle），
 // 模块按需实现，避免强制空方法；路由装配仍可由 app 兼容层调用。
 package module
 

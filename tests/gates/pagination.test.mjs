@@ -4,6 +4,7 @@
 // 静态断言；运行时游标行为由 internal/pagination 与 internal/api 的 Go 单测覆盖。
 // 边界：不打开浏览器、不连接真实 ES / 分库分表 / 主从集群。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile, access } from "node:fs/promises";
 import path from "node:path";
@@ -35,7 +36,7 @@ const LIST_APIS = [
 const keyset = await read("internal/pagination/keyset.go");
 const keysetTest = await read("internal/pagination/keyset_test.go");
 const useList = await read("web/src/composables/useList.js");
-const appGo = await read("internal/app/app.go");
+const appGo = await appSources();
 const spec = await read("docs/standards/并发缓存与分页一致性规范.md");
 const workflow = await read(".github/workflows/quality.yml");
 const gatesDoc = await read("docs/standards/阶段门禁.md");

@@ -53,7 +53,7 @@ func TestIntegrationPolicyPersistence(t *testing.T) {
 		_, _ = db.Exec("DELETE FROM casbin_rule WHERE v1 = $1 OR v2 = $1", tenantID)
 	})
 
-	enforcer, err := NewWithAdapter(NewSQLAdapter(db))
+	enforcer, err := NewWithAdapter(NewSQLAdapter(context.Background(), db))
 	if err != nil {
 		t.Fatalf("构造持久化授权器失败: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestIntegrationPolicyPersistence(t *testing.T) {
 	}
 
 	// 新实例从 casbin_rule 重新加载，验证策略真正落库。
-	reloaded, err := NewWithAdapter(NewSQLAdapter(db))
+	reloaded, err := NewWithAdapter(NewSQLAdapter(context.Background(), db))
 	if err != nil {
 		t.Fatalf("重新构造授权器失败: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestIntegrationPolicyPersistence(t *testing.T) {
 	if err := enforcer.RevokeRole(tenantID, userID, "editor"); err != nil {
 		t.Fatalf("解绑角色失败: %v", err)
 	}
-	afterRevoke, err := NewWithAdapter(NewSQLAdapter(db))
+	afterRevoke, err := NewWithAdapter(NewSQLAdapter(context.Background(), db))
 	if err != nil {
 		t.Fatalf("构造授权器失败: %v", err)
 	}

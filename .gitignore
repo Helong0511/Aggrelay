@@ -17,6 +17,12 @@ coverage.*
 *.pprof
 
 # ===== 日志与备份 =====
+# 双平台统一日志根：Windows 本机 E:\Aggrelay\logs，Ubuntu 生产 /data/Aggrelay/logs。
+# 仅保留分类目录的 .gitkeep，禁止任何日志内容入库。
+/logs/*
+!/logs/*/
+/logs/*/*
+!/logs/*/.gitkeep
 *.log
 *.dump
 /data/
@@ -24,6 +30,9 @@ coverage.*
 /pgdata/
 /redis-data/
 /redis7/
+
+# ===== 本机联调配置（Windows 无域名回环，秘密仍走环境变量）=====
+/configs/*.local.yaml
 
 # ===== 敏感配置与凭据（部署时通过环境变量注入）=====
 .env

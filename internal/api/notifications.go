@@ -168,7 +168,7 @@ func (h *NotificationHandler) record(r *http.Request, claims *auth.Claims, resul
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	entry := audit.Event{
 		TenantID:  claims.TenantID,

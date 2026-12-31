@@ -20,7 +20,6 @@ import (
 	"aggrelay/internal/filemeta"
 	"aggrelay/internal/httpx"
 	"aggrelay/internal/idempotency"
-	"aggrelay/internal/metrics"
 	"aggrelay/internal/storage"
 	"aggrelay/internal/upload"
 )
@@ -273,28 +272,19 @@ func (h *UploadHandler) Get(w http.ResponseWriter, r *http.Request) {
 // 分片先以流式写入 staging 临时对象并同步计算 SHA-256，幂等占位成功后再改名到分片目录；
 // 同片同摘要幂等返回 204，不同摘要返回 409 chunk_conflict，绝不覆盖已存在分片。
 func (h *UploadHandler) PutPart(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.ClaimsFromContext(r.Context())
-	if !ok || claims == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "未认证")
-		return
-	}
-	uploadID, ok := parseUploadID(r)
+	claims, uploadID, index, key, ok := h.parsePartRequest(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "upload_not_found", "上传会话不存在")
 		return
 	}
-	index, ok := parsePartIndex(pathvar.Vars(r)["index"])
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_upload_request", "分片编号必须为十进制非负整数")
-		return
+	// 统一失败清理顺序：先释放幂等占位（允许客户端重试），再删除临时对象。
+	rollback := func(claimID, stagingKey string) {
+		if claimID != "" {
+			h.releaseClaim(r.Context(), claimID)
+		}
+		if stagingKey != "" {
+			h.cleanupObject(r.Context(), stagingKey)
+		}
 	}
-	key := strings.TrimSpace(r.Header.Get(idempotency.HeaderKey))
-	if !idempotency.ValidKey(key) {
-		writeError(w, http.StatusBadRequest, "invalid_idempotency_key",
-			"Idempotency-Key 必须为 8..128 个可见 ASCII 字符")
-		return
-	}
-
 	session, err := h.loadSession(r, claims, uploadID)
 	if err != nil {
 		h.writeSessionError(w, r, err)
@@ -308,129 +298,16 @@ func (h *UploadHandler) PutPart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_upload_request", "分片编号超出 chunk_count 范围")
 		return
 	}
-	expectedSize := expectedPartSize(session, index)
-
 	r.Body = http.MaxBytesReader(w, r.Body, session.ChunkSize)
-	stagingKey := claims.TenantID + "/staging/" + uuid.NewString()
-	size, digest, err := h.objects.PutObject(r.Context(), stagingKey, r.Body, expectedSize)
-	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) || errors.Is(err, storage.ErrTooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "file_size_too_large", "分片超过预期大小")
-			return
-		}
-		logx.WithContext(r.Context()).Errorf("写入分片临时对象失败: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
+	stagingKey, size, digest, ok := h.stagePart(w, r, claims, session, index, rollback)
+	if !ok {
 		return
 	}
-	if declared := strings.TrimSpace(r.Header.Get(headerChunkSHA256)); declared != "" {
-		normalized, err := filemeta.NormalizeSHA256(declared)
-		if err != nil || normalized != digest {
-			h.cleanupObject(r.Context(), stagingKey)
-			writeError(w, http.StatusBadRequest, "invalid_chunk_hash", "X-Chunk-SHA256 必须与分片内容一致")
-			return
-		}
-	}
-	if size != expectedSize {
-		h.cleanupObject(r.Context(), stagingKey)
-		writeError(w, http.StatusBadRequest, "upload_size_mismatch", "分片大小与声明不一致")
+	rec, ok := h.claimPart(w, r, claims, key, digest, stagingKey, rollback)
+	if !ok {
 		return
 	}
-
-	scope := r.Method + " " + r.URL.Path
-	rec := idempotency.Record{
-		ID:          uuid.NewString(),
-		TenantID:    claims.TenantID,
-		Scope:       scope,
-		Key:         key,
-		RequestHash: digest,
-		Status:      idempotency.StatusInProgress,
-		ExpiresAt:   h.now().Add(h.lease),
-	}
-	existing, created, err := h.idempotency.Claim(r.Context(), rec)
-	if err != nil {
-		h.cleanupObject(r.Context(), stagingKey)
-		logx.WithContext(r.Context()).Errorf("占位分片幂等键失败: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
-		return
-	}
-	if !created {
-		h.cleanupObject(r.Context(), stagingKey)
-		if existing.RequestHash != rec.RequestHash {
-			metrics.IdempotencyConflict()
-			h.recordIdempotencyConflict(r, claims, scope, key)
-			writeError(w, http.StatusConflict, "idempotency_key_reused", "幂等键已用于不同请求")
-			return
-		}
-		if existing.Status != idempotency.StatusCompleted {
-			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusConflict, "idempotency_in_progress", "相同幂等键的请求正在处理")
-			return
-		}
-		metrics.IdempotencyReplay()
-		replayUploadResponse(w, existing)
-		return
-	}
-
-	inserted, existingSHA, err := h.sessions.AddPart(r.Context(), claims.TenantID, uploadID, index, size, digest)
-	if err != nil {
-		h.releaseClaim(r.Context(), rec.ID)
-		h.cleanupObject(r.Context(), stagingKey)
-		if errors.Is(err, upload.ErrNotFound) || errors.Is(err, upload.ErrExpired) ||
-			errors.Is(err, upload.ErrStateConflict) {
-			h.writeSessionError(w, r, err)
-			return
-		}
-		logx.WithContext(r.Context()).Errorf("登记分片失败: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
-		return
-	}
-	if !inserted {
-		h.releaseClaim(r.Context(), rec.ID)
-		h.cleanupObject(r.Context(), stagingKey)
-		if existingSHA != digest {
-			writeError(w, http.StatusConflict, "chunk_conflict", "该分片编号已上传不同内容")
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	chunkKey := chunkObjectKey(claims.TenantID, uploadID, index)
-	if err := h.objects.MoveObject(r.Context(), stagingKey, chunkKey); err != nil {
-		h.deletePartRecord(r.Context(), claims.TenantID, uploadID, index, digest)
-		h.releaseClaim(r.Context(), rec.ID)
-		h.cleanupObject(r.Context(), stagingKey)
-		logx.WithContext(r.Context()).Errorf("分片落盘失败: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "内部错误")
-		return
-	}
-
-	// 改名落盘后必须重新读取权威状态。清理或取消可能恰好发生在 AddPart 与 MoveObject
-	// 之间；此时补偿删除对象与登记，不能让终态会话残留一个“成功”分片。
-	current, err := h.loadSession(r, claims, uploadID)
-	if err != nil || current.Status != upload.StatusUploading {
-		h.cleanupObject(r.Context(), chunkKey)
-		h.deletePartRecord(r.Context(), claims.TenantID, uploadID, index, digest)
-		h.releaseClaim(r.Context(), rec.ID)
-		if err != nil {
-			h.writeSessionError(w, r, err)
-			return
-		}
-		if current.Status == upload.StatusExpired {
-			h.writeSessionError(w, r, upload.ErrExpired)
-			return
-		}
-		h.writeSessionError(w, r, upload.ErrStateConflict)
-		return
-	}
-
-	h.completeClaim(r, rec.ID, http.StatusNoContent, "", nil)
-	h.recordUploadAudit(r, claims, audit.ActionFileUploadChunk,
-		fmt.Sprintf("upload_chunk:%s:%d", uploadID, index))
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNoContent)
+	h.commitPart(w, r, claims, uploadID, index, size, digest, stagingKey, rec, rollback)
 }
 
 // Complete 处理 POST /api/v1/files/uploads/{upload_id}/complete：校验并流式合并分片。
@@ -750,52 +627,20 @@ func (h *UploadHandler) deletePartRecord(ctx context.Context, tenantID, uploadID
 	}
 }
 
-// cleanupObject 删除临时对象；失败只记运行日志，不改变主流程响应。
 func (h *UploadHandler) cleanupObject(ctx context.Context, key string) {
-	if err := h.objects.DeleteObject(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		logx.WithContext(ctx).Errorf("清理对象 %s 失败: %v", key, err)
-	}
+	cleanupObject(ctx, h.objects, key)
 }
 
-// completeClaim 用独立超时写回分片幂等结果。
 func (h *UploadHandler) completeClaim(r *http.Request, id string, status int, contentType string, body []byte) {
-	ctx, cancel := httpx.DetachedContext(r, finishTimeout)
-	defer cancel()
-	if err := h.idempotency.Complete(ctx, id, status, contentType, body, h.now().Add(h.retention)); err != nil {
-		logx.WithContext(r.Context()).Errorf("写回分片幂等结果失败: %v", err)
-	}
+	completeClaim(r, h.idempotency, h.now(), h.retention, id, status, contentType, body, "分片")
 }
 
-// releaseClaim 用独立超时释放处理中占位，允许客户端用同一键重试。
 func (h *UploadHandler) releaseClaim(ctx context.Context, id string) {
-	ctx, cancel := context.WithTimeout(ctx, finishTimeout)
-	defer cancel()
-	if err := h.idempotency.Release(ctx, id); err != nil {
-		logx.WithContext(ctx).Errorf("释放分片幂等记录失败: %v", err)
-	}
+	releaseClaim(ctx, h.idempotency, id, "分片")
 }
 
-// recordIdempotencyConflict 记录幂等键复用审计。
 func (h *UploadHandler) recordIdempotencyConflict(r *http.Request, claims *auth.Claims, scope, key string) {
-	if h.audit == nil {
-		return
-	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
-	defer cancel()
-	event := audit.Event{
-		TenantID:  claims.TenantID,
-		UserID:    claims.UserID,
-		Action:    audit.ActionIdempotencyConflict,
-		Resource:  audit.ResourceIdempotency,
-		Result:    audit.ResultFailure,
-		Reason:    "scope:" + scope + " key:" + key,
-		ClientIP:  clientIP(r),
-		UserAgent: r.UserAgent(),
-		RequestID: httpx.RequestIDFromContext(r.Context()),
-	}
-	if err := h.audit.Record(ctx, event); err != nil {
-		logx.WithContext(r.Context()).Errorf("写入幂等冲突审计失败: %v", err)
-	}
+	recordIdempotencyConflict(r, h.audit, claims, scope, key)
 }
 
 // recordUploadAudit 记录分片上传相关审计；失败只记运行日志，不影响响应。
@@ -803,7 +648,7 @@ func (h *UploadHandler) recordUploadAudit(r *http.Request, claims *auth.Claims, 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,

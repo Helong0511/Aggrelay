@@ -1,4 +1,4 @@
-// Package storage 的 S3 兼容共享对象存储适配器（S4/C-06）。
+// S3 兼容共享对象存储适配器。
 //
 // 只依赖标准库：AWS Signature V4 签名 + PUT/GET/HEAD/DELETE/COPY + ListObjectsV2。
 // 大文件写入先落临时文件（流式计算 SHA-256，不整体载入内存），再以已知长度上传；
@@ -6,6 +6,7 @@
 //
 // 边界：已用 httptest 模拟 S3 协议做契约测试，但**未在真实 MinIO / AWS S3 上验证**；
 // 生产启用前须在目标对象存储上执行同一套契约用例与分片上传全链路回归。
+
 package storage
 
 import (

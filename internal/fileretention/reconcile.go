@@ -14,6 +14,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 
 	"aggrelay/internal/audit"
+	"aggrelay/internal/background"
 	"aggrelay/internal/filemeta"
 	"aggrelay/internal/httpx"
 )
@@ -129,27 +130,12 @@ func RunReconcile(ctx context.Context, meta MetaKeyStore, objects ObjectDeleter,
 		grace = DefaultOrphanGrace
 	}
 
-	run := func() {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		orphans, missing := ReconcileOnce(ctx, meta, objects, scanner, recorder, grace, batch)
 		if orphans > 0 || missing > 0 {
 			logx.Infof("磁盘对账完成：清理孤儿对象 %d 个，缺失对象 %d 个", orphans, missing)
 		}
-	}
-	run()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			run()
-		}
-	}
+	})
 }
 
 // recordOrphanPurge 记录孤儿对象清理审计；租户标识取自对象键首段，非法时不写审计。

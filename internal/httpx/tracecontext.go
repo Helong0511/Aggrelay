@@ -1,9 +1,10 @@
-// Package httpx 的 W3C Trace Context 支持。
+// W3C Trace Context 支持。
 //
 // 实现 W3C Trace Context Level 1（Recommendation）的 traceparent 解析、续接与传播：
 // 服务端复用合法上游 trace-id，为本次处理生成新的 parent-id（span-id），继承采样标记，
 // 并把结果写入响应头与请求上下文，供日志、审计与下游调用关联。
 // tracestate 按规范限制长度后透传，不解析其内容（内容由厂商自定义）。
+
 package httpx
 
 import (

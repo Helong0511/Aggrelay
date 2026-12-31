@@ -260,7 +260,7 @@ const (
 )
 
 // IsKnownRole 判断角色是否为内置角色（含历史 member/viewer）。
-// 阶段 8 起角色可由租户自定义；本函数只用于「内置角色」判定与缺省回退，
+// 自角色可配置化后，角色可由租户自定义；本函数只用于「内置角色」判定与缺省回退，
 // 不能作为写入口的唯一白名单（写入口改用 RoleCatalog 查库）。
 func IsKnownRole(role string) bool {
 	switch role {
@@ -311,7 +311,7 @@ func (a *Enforcer) RolesForUser(tenantID, userID string) ([]string, error) {
 // Reload 从适配器重新加载全部策略，使事务化直写 casbin_rule 的变更立即生效。
 // 纯内存模式（无适配器）没有外部事实源，直接返回 nil。
 // 若已接入策略版本表，同时刷新本地版本，避免写实例随后被 SyncLoop 重复全量加载。
-func (a *Enforcer) Reload() error {
+func (a *Enforcer) Reload(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.adapter == nil {
@@ -321,7 +321,7 @@ func (a *Enforcer) Reload() error {
 		return fmt.Errorf("重新加载授权策略失败: %w", err)
 	}
 	if a.version != nil {
-		if current, err := a.version.Current(context.Background()); err == nil {
+		if current, err := a.version.Current(ctx); err == nil {
 			a.localVersion = current
 		}
 	}

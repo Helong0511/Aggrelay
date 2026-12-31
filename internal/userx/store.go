@@ -1,10 +1,11 @@
-// Package userx 的 store.go 提供用户主体类型、TOTP 与第三方平台身份的事务化读写。
+// store.go 提供用户主体类型、TOTP 与第三方平台身份的事务化读写。
 //
 // 事实源约定：
 //   - 所有用户（平台用户 / 代理 / 客户 / 下游）共用 users 表，subject_type 只是分类维度；
 //   - 角色与权限仍只由 casbin_rule 的 g / p 规则决定，本包不复制任何授权事实；
 //   - 每个设置变更都在单个事务内完成并写 audit_logs 的 before/after 快照；
 //   - TOTP 密钥、恢复码、第三方令牌的明文绝不写入数据库或审计快照。
+
 package userx
 
 import (
@@ -17,22 +18,34 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/zeromicro/go-zero/core/logx"
 
 	"aggrelay/internal/rbac"
 )
 
-// SubjectTypes 是用户主体类型的唯一服务端事实源。
+// subjectTypes 是用户主体类型的唯一服务端事实源（包内只读，禁止修改）。
 // 平台用户与代理 / 客户 / 下游都是同一张 users 表里的用户，不是不同账号体系。
-var SubjectTypes = []SubjectType{
+var subjectTypes = []SubjectType{
 	{Name: "platform", Label: "平台用户", Description: "平台侧用户；超级管理员、管理员、财务、营运、操作员是它的角色"},
 	{Name: "agent", Label: "代理", Description: "代理类型的用户，可设置上级归属"},
 	{Name: "customer", Label: "客户", Description: "客户类型的用户，扩展属性记录业务资料"},
 	{Name: "downstream", Label: "下游", Description: "下游类型的用户，与其它用户共用管理入口"},
 }
 
-// PlatformRoles 说明平台侧用户可绑定的内置角色；与 authz.BuiltinRoles、sql/07_初始化数据.sql 对齐。
-var PlatformRoles = []string{
+// platformRoles 说明平台侧用户可绑定的内置角色（包内只读）。
+// 与 authz.BuiltinRoles、sql/07_初始化数据.sql 对齐。
+var platformRoles = []string{
 	"admin", "manager", "finance", "operations", "operator", "agent", "customer",
+}
+
+// SubjectTypes 返回用户主体类型目录的独立副本，避免调用方改写共享配置表。
+func SubjectTypes() []SubjectType {
+	return append([]SubjectType(nil), subjectTypes...)
+}
+
+// PlatformRoles 返回平台内置角色目录的独立副本，避免调用方改写共享配置表。
+func PlatformRoles() []string {
+	return append([]string(nil), platformRoles...)
 }
 
 // SubjectType 描述一种用户主体类型。
@@ -171,7 +184,7 @@ func isUniqueViolation(err error) bool {
 }
 
 func validSubjectType(value string) bool {
-	for _, item := range SubjectTypes {
+	for _, item := range subjectTypes {
 		if item.Name == value {
 			return true
 		}
@@ -268,7 +281,7 @@ func (s *Store) Catalog(ctx context.Context) (*Catalog, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("遍历其它平台目录失败: %w", err)
 	}
-	return &Catalog{SubjectTypes: SubjectTypes, PlatformRoles: PlatformRoles, Providers: providers}, nil
+	return &Catalog{SubjectTypes: SubjectTypes(), PlatformRoles: PlatformRoles(), Providers: providers}, nil
 }
 
 const extensionsSelect = `SELECT user_id, tenant_id, username, display_name, subject_type,
@@ -291,7 +304,9 @@ func scanExtensions(row rowScanner) (*UserExtensions, error) {
 	}
 	u.Profile = map[string]any{}
 	if len(profileJSON) > 0 {
-		_ = json.Unmarshal(profileJSON, &u.Profile)
+		if err := json.Unmarshal(profileJSON, &u.Profile); err != nil {
+			logx.Errorf("解析用户 %s 的扩展属性失败，按空对象降级: %v", u.UserID, err)
+		}
 	}
 	if u.Profile == nil {
 		u.Profile = map[string]any{}
@@ -635,7 +650,9 @@ func (s *Store) verifySecretOrRecovery(row *mfaSecretRow, code, recoveryCode str
 	if strings.TrimSpace(recoveryCode) != "" {
 		var hashes []string
 		if len(row.recoveryJSON) > 0 {
-			_ = json.Unmarshal(row.recoveryJSON, &hashes)
+			if err := json.Unmarshal(row.recoveryJSON, &hashes); err != nil {
+				logx.Errorf("解析恢复码哈希失败，按无恢复码降级: %v", err)
+			}
 		}
 		if index, ok := MatchRecoveryCode(recoveryCode, hashes); ok {
 			remaining := append(append([]string{}, hashes[:index]...), hashes[index+1:]...)
@@ -669,6 +686,7 @@ func (s *Store) VerifyMFA(ctx context.Context, tenantID, userID, code, recoveryC
 	}
 	outcome, err := s.verifySecretOrRecovery(row, code, recoveryCode, now)
 	if err != nil {
+		// 失败计数只用于风控累加；此处不让它覆盖原始认证错误，事务失败时由外层回滚兜底。
 		_ = s.bumpFailure(ctx, tx, tenantID, userID, row.failed, now)
 		return nil, err
 	}
@@ -716,6 +734,7 @@ func (s *Store) SetMFAEnabled(ctx context.Context, tenantID, userID string, enab
 	}
 	outcome, err := s.verifySecretOrRecovery(row, code, recoveryCode, now)
 	if err != nil {
+		// 失败计数只用于风控累加；此处不让它覆盖原始认证错误，事务失败时由外层回滚兜底。
 		_ = s.bumpFailure(ctx, tx, tenantID, userID, row.failed, now)
 		return nil, err
 	}
@@ -956,6 +975,7 @@ func (s *Store) VerifyLoginMFA(ctx context.Context, tenantID, userID, jti, code,
 	}
 	outcome, err := s.verifySecretOrRecovery(row, code, recoveryCode, now)
 	if err != nil {
+		// 失败计数只用于风控累加；此处不让它覆盖原始认证错误，事务失败时由外层回滚兜底。
 		_ = s.bumpFailure(ctx, tx, tenantID, userID, row.failed, now)
 		return err
 	}
@@ -1006,7 +1026,9 @@ func scanIdentity(row rowScanner) (*ExternalIdentity, error) {
 	}
 	e.Profile = map[string]any{}
 	if len(profileJSON) > 0 {
-		_ = json.Unmarshal(profileJSON, &e.Profile)
+		if err := json.Unmarshal(profileJSON, &e.Profile); err != nil {
+			logx.Errorf("解析外部身份 %s 的扩展属性失败，按空对象降级: %v", e.ID, err)
+		}
 	}
 	if e.Profile == nil {
 		e.Profile = map[string]any{}

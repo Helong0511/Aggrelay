@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 09 创建超级管理员（角色校验 + 首个账号）
--- 目标 PostgreSQL 16 / UTF-8 / UTC。
+-- 目标 PostgreSQL 18.7 / UTF-8 / UTC。
 --
 -- 【本文件解决什么】
 --   07_初始化数据.sql 只写入「超级管理员」角色元数据与 Casbin p 策略，不写任何用户账号。
@@ -12,8 +12,10 @@
 --
 -- 【两种创建方式（任选其一）】
 --   A. 推荐命令（自动哈希口令、写 g 规则、补齐 admin 策略）：
---        ./aggrelay-bootstrap -config /etc/aggrelay/aggrelay-api.yaml \
---            -tenant-id <UUID> -username admin -password '<强口令>' -role admin
+--        printf '%s\n' '<强口令>' | ./aggrelay-bootstrap \
+--            -config /etc/aggrelay/aggrelay-api.yaml \
+--            -tenant <UUID> -username admin -role admin -password-stdin
+--        （口令只经标准输入传入，禁止作为命令行参数，避免进入进程列表与命令历史）
 --   B. 本 SQL（适合 DBA 离线建号；password_hash 须事先由 bootstrap/应用生成）：
 --        psql -h <host> -U <db_user> -d <db_name> \
 --          -v tenant_id=<租户UUID> \

@@ -1,8 +1,9 @@
-// Package api 的 user_extension.go 提供「用户扩展设置」的 HTTP 入口。
+// user_extension.go 提供「用户扩展设置」的 HTTP 入口。
 //
 // 领域边界：平台用户与其它类型用户共用同一用户实体，subject_type 只是分类维度；
 // 所有端点都由 app.go 的 permitted(object, action) 强制授权，租户只取 JWT 声明；
 // 密钥、恢复码与第三方令牌明文绝不出现在响应（生成接口例外，只返回一次）或审计里。
+
 package api
 
 import (

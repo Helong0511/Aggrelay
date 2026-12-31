@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 01 创建数据库与角色
--- 目标 PostgreSQL 16，数据库与连接字符集必须为 UTF-8，数据库时区必须为 UTC。
+-- 目标 PostgreSQL 18.7，数据库与连接字符集必须为 UTF-8，数据库时区必须为 UTC。
 --
 -- 【执行位置】本文件必须由数据库超级用户连接到 postgres 维护库执行，不能连到目标库执行。
 --   CREATE DATABASE 不能在事务块内运行，因此本文件刻意不加 BEGIN / COMMIT。
@@ -16,6 +16,8 @@
 -- 变量默认值；可在命令行用 -v 覆盖，例如：
 --   sudo -u postgres psql -d postgres -v db_user=aggrelay_api -v db_name=aggrelay \
 --        -v db_password="$(openssl rand -base64 24)" -f sql/01_创建数据库.sql
+-- Windows 10/11 无 C.UTF-8 locale，显式覆盖：
+--   psql ... -v db_locale=C -f sql/01_创建数据库.sql
 \if :{?db_user}
 \else
   \set db_user aggrelay_api
@@ -23,6 +25,11 @@
 \if :{?db_name}
 \else
   \set db_name aggrelay
+\endif
+\if :{?db_locale}
+\else
+  -- Ubuntu 22.04.5 用 C.UTF-8；Windows 需传 -v db_locale=C。
+  \set db_locale C.UTF-8
 \endif
 \if :{?db_password}
 \else
@@ -46,14 +53,15 @@ CREATE ROLE :db_user LOGIN PASSWORD :'db_password'
 
 -- ----------------------------------------------------------------------------
 -- 2. 应用数据库：UTF-8 + template0，显式 UTC 时区
---    LC_COLLATE / LC_CTYPE 使用 C.UTF-8（Debian/Ubuntu 22.04 可用）；
---    若目标系统无该 locale，改为 en_US.UTF-8，或去掉这两项继承 template0 的默认值。
+--    LC_COLLATE / LC_CTYPE 默认 C.UTF-8（Ubuntu 22.04.5 可用）；
+--    Windows 10/11 的 PostgreSQL 无 C.UTF-8，必须用 -v db_locale=C 覆盖为 C locale。
+--    C 与 UTF8 编码可共存，且不改变业务时间列 TIMESTAMPTZ / UTC 语义。
 -- ----------------------------------------------------------------------------
 CREATE DATABASE :db_name
     OWNER :db_user
     ENCODING 'UTF8'
-    LC_COLLATE 'C.UTF-8'
-    LC_CTYPE 'C.UTF-8'
+    LC_COLLATE :'db_locale'
+    LC_CTYPE :'db_locale'
     TEMPLATE template0;
 
 ALTER DATABASE :db_name SET timezone TO 'UTC';
@@ -63,7 +71,7 @@ ALTER DATABASE :db_name SET datestyle TO 'ISO, YMD';
 REVOKE ALL ON DATABASE :db_name FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE :db_name TO :db_user;
 
-COMMENT ON DATABASE :db_name IS 'Aggrelay 标准平台业务库（PostgreSQL 16 / UTF-8 / UTC）';
+COMMENT ON DATABASE :db_name IS 'Aggrelay 标准平台业务库（PostgreSQL 18.7 / UTF-8 / UTC）';
 
 -- ----------------------------------------------------------------------------
 -- 3. 后续步骤（不在此文件内自动 \connect）

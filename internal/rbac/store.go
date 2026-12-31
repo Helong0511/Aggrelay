@@ -21,8 +21,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/zeromicro/go-zero/core/logx"
 
 	"aggrelay/internal/authz"
+	"aggrelay/internal/db"
 	"aggrelay/internal/user"
 )
 
@@ -614,7 +616,9 @@ func scanUser(row rowScanner) (*UserSettings, error) {
 	}
 	u.Roles = []string{}
 	if len(rolesJSON) > 0 {
-		_ = json.Unmarshal(rolesJSON, &u.Roles)
+		if err := json.Unmarshal(rolesJSON, &u.Roles); err != nil {
+			logx.Errorf("解析用户 %s 的角色列表失败，按空角色降级: %v", u.ID, err)
+		}
 	}
 	if u.Roles == nil {
 		u.Roles = []string{}
@@ -844,35 +848,46 @@ func validRoleList(roles []string) bool {
 	return true
 }
 
+// assertRolesDefinedTx 用单条 unnest 查询一次性校验全部角色，避免逐条 SELECT 的 N+1 往返。
 func assertRolesDefinedTx(ctx context.Context, tx *sql.Tx, tenantID string, roles []string) error {
-	for _, role := range roles {
-		var defined bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM roles
-             WHERE tenant_id = $1::uuid AND name = $2 AND enabled AND deleted_at IS NULL)`,
-			tenantID, role).Scan(&defined); err != nil {
-			return fmt.Errorf("校验角色定义失败: %w", err)
-		}
-		if !defined {
-			return ErrInvalidArgument
-		}
+	if len(roles) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+SELECT requested.name FROM unnest($2::text[]) AS requested(name)
+WHERE NOT EXISTS (
+    SELECT 1 FROM roles r
+    WHERE r.tenant_id = $1::uuid AND r.name = requested.name
+      AND r.enabled AND r.deleted_at IS NULL
+)`, tenantID, db.TextArray(roles))
+	if err != nil {
+		return fmt.Errorf("校验角色定义失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	if rows.Next() {
+		return ErrInvalidArgument
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历角色校验结果失败: %w", err)
 	}
 	return nil
 }
 
+// replaceUserRolesTx 用单条 unnest INSERT 批量写入角色绑定，往返次数从 2n+1 降为 2。
 func replaceUserRolesTx(ctx context.Context, tx *sql.Tx, tenantID, userID string, roles []string) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM casbin_rule WHERE ptype = 'g' AND v0 = $1 AND v2 = $2`,
 		userID, tenantID); err != nil {
 		return fmt.Errorf("清理角色绑定失败: %w", err)
 	}
-	for _, role := range roles {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
-             VALUES ('g', $1, $2, $3, '', '', '') ON CONFLICT DO NOTHING`,
-			userID, role, tenantID); err != nil {
-			return fmt.Errorf("写入角色绑定失败: %w", err)
-		}
+	if len(roles) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
+SELECT 'g', $1, name, $2, '', '', '' FROM unnest($3::text[]) AS name
+ON CONFLICT DO NOTHING`, userID, tenantID, db.TextArray(roles)); err != nil {
+		return fmt.Errorf("写入角色绑定失败: %w", err)
 	}
 	return nil
 }
@@ -928,11 +943,17 @@ func (s *Store) SetRolePermissions(ctx context.Context, tenantID, role string,
 		role, tenantID); err != nil {
 		return fmt.Errorf("清理权限策略失败: %w", err)
 	}
-	for _, p := range policies {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
-             VALUES ('p', $1, $2, $3, $4, '', '') ON CONFLICT DO NOTHING`,
-			role, tenantID, p.Object, p.Action); err != nil {
+	if len(policies) > 0 {
+		objects := make([]string, len(policies))
+		actions := make([]string, len(policies))
+		for i, p := range policies {
+			objects[i], actions[i] = p.Object, p.Action
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
+SELECT 'p', $1, $2, item.object, item.action, '', ''
+FROM unnest($3::text[], $4::text[]) AS item(object, action)
+ON CONFLICT DO NOTHING`, role, tenantID, db.TextArray(objects), db.TextArray(actions)); err != nil {
 			return fmt.Errorf("写入权限策略失败: %w", err)
 		}
 	}

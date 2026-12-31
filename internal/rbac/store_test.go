@@ -116,12 +116,10 @@ func TestSetUserRolesCommitsAtomically(t *testing.T) {
 	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
 		WithArgs(testUser, testTenant).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	// 批量 unnest 写入：n 个角色只产生 1 次 INSERT。
 	mock.ExpectExec("INSERT INTO casbin_rule").
-		WithArgs(testUser, "admin", testTenant).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO casbin_rule").
-		WithArgs(testUser, "member", testTenant).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WithArgs(testUser, testTenant, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectExec("INSERT INTO audit_logs").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("UPDATE casbin_policy_version").
 		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(int64(2)))
@@ -241,16 +239,17 @@ func TestUpdateUserWithRolesCommitsAtomically(t *testing.T) {
 	mock.ExpectQuery("SELECT user_id, tenant_id, username").
 		WithArgs(testTenant, testUser).
 		WillReturnRows(userSettingsRows(`["viewer"]`))
-	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM roles").
-		WithArgs(testTenant, "admin").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	// 单条 unnest 校验：空结果集表示所有角色均已定义。
+	mock.ExpectQuery("SELECT requested.name FROM unnest").
+		WithArgs(testTenant, sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
 	mock.ExpectExec("UPDATE users SET display_name").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
 		WithArgs(testUser, testTenant).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO casbin_rule").
-		WithArgs(testUser, "admin", testTenant).
+		WithArgs(testUser, testTenant, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO audit_logs").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("UPDATE casbin_policy_version").
@@ -283,8 +282,8 @@ func TestUpdateUserWithRolesRejectsRemovingLastAdmin(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
 	mock.ExpectQuery("SELECT user_id, tenant_id, username").
 		WillReturnRows(userSettingsRows(`["admin"]`))
-	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM roles").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectQuery("SELECT requested.name FROM unnest").
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
 	mock.ExpectExec("UPDATE users SET display_name").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").
@@ -315,8 +314,8 @@ func TestUpdateUserWithRolesRollsBackTogether(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(testUser))
 	mock.ExpectQuery("SELECT user_id, tenant_id, username").
 		WillReturnRows(userSettingsRows(`["viewer"]`))
-	mock.ExpectQuery("SELECT EXISTS \\(SELECT 1 FROM roles").
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectQuery("SELECT requested.name FROM unnest").
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
 	mock.ExpectExec("UPDATE users SET display_name").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM casbin_rule WHERE ptype = 'g'").

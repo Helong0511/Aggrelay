@@ -6,6 +6,7 @@ package upload
 
 import (
 	"aggrelay/internal/audit"
+	"aggrelay/internal/background"
 	"context"
 	"time"
 
@@ -35,27 +36,12 @@ func RunCleanup(ctx context.Context, store Store, remover ChunkRemover, recorder
 		batch = DefaultCleanupBatch
 	}
 
-	run := func() {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		removed := CleanupOnce(ctx, store, remover, recorder, batch)
 		if removed > 0 {
 			logx.Infof("清理过期上传会话 %d 个", removed)
 		}
-	}
-	run()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			run()
-		}
-	}
+	})
 }
 
 // CleanupOnce 执行一轮过期清理，返回成功删除分片目录的会话数。

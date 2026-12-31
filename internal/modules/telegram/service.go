@@ -162,20 +162,8 @@ func (s *Service) viewOf(settings *Settings, token string) SettingsView {
 	}
 }
 
-func (s *Service) ensureDefaultToken(ctx context.Context, settings *Settings) (*Settings, error) {
-	if settings == nil || len(settings.TokenEnc) > 0 {
-		return settings, nil
-	}
-	enc, err := s.cipher.encrypt(defaultBotToken)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.store.setTokenIfEmpty(ctx, settings.TenantID, enc); err != nil {
-		return nil, err
-	}
-	return s.store.load(ctx, settings.TenantID)
-}
-
+// ensureChatID 仅在管理员已配置令牌后自动发现会话 ID；
+// 源码不提供任何默认机器人令牌，未配置令牌时模块保持未就绪状态。
 func (s *Service) ensureChatID(ctx context.Context, settings *Settings, token string) (*Settings, error) {
 	if settings == nil || strings.TrimSpace(settings.ChatID) != "" || token == "" {
 		return settings, nil
@@ -195,10 +183,8 @@ func (s *Service) prepareSettings(ctx context.Context, tenantID string) (*Settin
 	if err != nil {
 		return nil, "", err
 	}
-	settings, err = s.ensureDefaultToken(ctx, settings)
-	if err != nil {
-		return nil, "", err
-	}
+	// 默认凭据零容忍：TokenEnc 为空时不写库、不启用外部机器人，
+	// 由管理员在设置页显式注入经加密保存的 Bot Token。
 	token, err := s.cipher.decrypt(settings.TokenEnc)
 	if err != nil {
 		token = ""
@@ -306,7 +292,15 @@ func (s *Service) EnqueueOperation(e audit.Event) {
 		return
 	}
 	if strings.TrimSpace(e.Username) == "" && strings.TrimSpace(e.UserID) != "" {
-		e.Username = s.store.usernameOf(context.Background(), e.TenantID, e.UserID)
+		// audit.Event 回调接口不含请求上下文，这里从服务生命周期上下文派生有界超时，
+		// 既避免用户名字查询无限阻塞，也保证关闭时查询随服务上下文一起取消。
+		parent := s.runCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		lookupCtx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		e.Username = s.store.usernameOf(lookupCtx, e.TenantID, e.UserID)
 	}
 	job := notifyJob{
 		tenantID: e.TenantID,

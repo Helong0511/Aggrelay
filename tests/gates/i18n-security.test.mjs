@@ -3,6 +3,7 @@
 // 本门禁只验证静态结构与源码基线，不证明真实浏览器布局或目标机加固效果。
 // 前端源码位于仓库内 web/；不依赖 node_modules，CI 无需安装前端依赖即可执行。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir, access } from "node:fs/promises";
 import path from "node:path";
@@ -40,7 +41,7 @@ const localizeGo = await read("internal/httpx/localize.go");
 const configGo = await read("internal/config/config.go");
 const responseGo = await read("internal/api/response.go");
 const idempotencyGo = await read("internal/idempotency/middleware.go");
-const appGo = await read("internal/app/app.go");
+const appGo = await appSources();
 const web = {
   packageJson: await read("web/package.json"),
   i18n: await read("web/src/i18n/index.js"),

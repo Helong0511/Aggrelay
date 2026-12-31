@@ -14,9 +14,10 @@ type PermissionLister interface {
 	PermissionsForUser(tenantID, userID string) ([]authz.Policy, error)
 }
 
-// RoleLister 抽象角色绑定查询。角色必须以 g 分组策略为权威：
-// 旧实现由权限策略反推角色，角色存在但尚未配置任何权限时会误报「无角色」。
-type RoleLister interface {
+// RoleReader 抽象角色绑定查询，供 /auth/me 与生命周期/登录锁处理器共用。
+// 角色必须以 g 分组策略为权威：旧实现由权限策略反推角色，
+// 角色存在但尚未配置任何权限时会误报「无角色」。
+type RoleReader interface {
 	RolesForUser(tenantID, userID string) ([]string, error)
 }
 
@@ -69,15 +70,14 @@ func me(w http.ResponseWriter, r *http.Request, lister PermissionLister, maxUplo
 			}
 			// 优先以 g 分组策略为准；兼容只实现 PermissionLister 的测试替身。
 			roles := make([]string, 0, len(roleSet))
-			if rl, ok := lister.(RoleLister); ok {
+			fromLister := false
+			if rl, ok := lister.(RoleReader); ok {
 				if bound, err := rl.RolesForUser(claims.TenantID, claims.UserID); err == nil {
 					roles = append(roles, bound...)
-				} else {
-					for role := range roleSet {
-						roles = append(roles, role)
-					}
+					fromLister = true
 				}
-			} else {
+			}
+			if !fromLister {
 				for role := range roleSet {
 					roles = append(roles, role)
 				}

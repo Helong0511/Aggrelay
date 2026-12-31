@@ -58,6 +58,9 @@ func DecodeBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any)
 	return json.NewDecoder(r.Body).Decode(dst)
 }
 
+// DecodeStrict 始终以严格模式解码请求体：先按 maxBytes 限体，再拒绝未知字段、
+// 空体与尾随内容。与受灰度开关控制的 DecodeBody 不同，本函数不受开关影响，
+// 供安全敏感或新增接口直接使用。
 func DecodeStrict(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
 	if maxBytes < 1 {
 		return fmt.Errorf("DecodeStrict: maxBytes 必须大于 0，当前为 %d", maxBytes)

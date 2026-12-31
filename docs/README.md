@@ -48,6 +48,7 @@
 39. [2026-12-07 用户扩展能力综合验证](reports/verification/20261207-用户扩展能力综合验证.md)
 40. [全量数据库基线与创建方法（含完整 SQL 语句）](../sql/README.md)
 41. [2026-12-07 全量数据库基线综合验证](reports/verification/20261207-全量数据库基线验证.md)
+42. [Windows 10/11 本机无域名运行指南](deployment/Windows本机无域名运行指南.md)
 
 ## 状态约定
 
@@ -63,4 +64,4 @@
 
 代码、配置、接口、权限、数据结构和运维方式变化时，必须同步更新相关文档与测试。文件使用 UTF-8，内部链接必须指向真实文件，示例不得包含真实秘密。
 
-静态门禁共 G1～G18，统一由 `node --test tests/gates/*.test.mjs` 或 `make gates` 执行；新增门禁必须同步登记到[阶段门禁](standards/阶段门禁.md)与 `.github/workflows/quality.yml`。母版仓库禁止固化真实生产 IP、域名与凭据（G10-11），文档示例统一使用 RFC 5737 / RFC 2606 保留值。
+静态门禁共 G1～G18，统一由 `node --test "tests/gates/*.test.mjs" "tests/*.test.mjs" "tests/web/*.test.mjs"` 或 `make gates` 执行；新增门禁必须同步登记到[阶段门禁](standards/阶段门禁.md)与 `.github/workflows/quality.yml`。母版仓库禁止固化真实生产 IP、域名与凭据（G10-11），文档示例统一使用 RFC 5737 / RFC 2606 保留值。

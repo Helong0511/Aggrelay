@@ -33,7 +33,7 @@ sudo bash -c "echo '$env:USERNAME ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers.d/wsl-
 cat /etc/os-release | grep PRETTY_NAME
 "@
 
-# ========== [2] 安装 PostgreSQL 16 + PgBouncer + Redis 7.4 + Nginx + Go 1.27 ==========
+# ========== [2] 安装 PostgreSQL 18.7 + PgBouncer + Redis 7.4 + Nginx + Go 1.27 ==========
 Write-Host "=== [2/7] 安装基础设施栈（这会下载几百 MB，可能需要 5-15 分钟）===" -ForegroundColor Cyan
 $initScript = @"
 #!/bin/bash
@@ -43,13 +43,18 @@ echo "[2a/6] apt update..."
 sudo apt-get update -y
 sudo apt-get install -y curl ca-certificates gnupg lsb-release ubuntu-keyring postgresql-common wget
 
-echo "[2b/6] PostgreSQL 16..."
+echo "[2b/6] PostgreSQL 18.7..."
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
 sudo apt-get update -y
-sudo apt-get install -y postgresql-16 postgresql-client-16
+sudo apt-get install -y postgresql-18 postgresql-client-18
 sudo -u postgres psql -c "ALTER USER postgres PASSWORD '$env:AGGRELAY_DB_PASSWORD';" 2>/dev/null || true
 
-echo "[2c/6] PgBouncer..."
+echo "[2c/6] 统一日志根 /data/Aggrelay/logs（全部项目日志必须落在此处）..."
+sudo mkdir -p /data/Aggrelay/logs/app /data/Aggrelay/logs/nginx /data/Aggrelay/logs/redis \
+             /data/Aggrelay/logs/postgres /data/Aggrelay/logs/pgbouncer \
+             /data/Aggrelay/logs/backup /data/Aggrelay/logs/audit /data/Aggrelay/logs/migrate
+
+echo "[2d/6] PgBouncer..."
 sudo apt-get install -y pgbouncer
 sudo mkdir -p /etc/pgbouncer/conf.d
 sudo tee /etc/pgbouncer/pgbouncer.ini > /dev/null << 'EOF'
@@ -96,7 +101,7 @@ go version
 
 echo ""
 echo "=== 所有基础设施安装完成 ==="
-pg_isready -h localhost -p 5432 && echo "PostgreSQL 16 ✓"
+pg_isready -h localhost -p 5432 && echo "PostgreSQL 18.7 ✓"
 redis-cli -h 127.0.0.1 ping && echo "Redis 7.4 ✓"
 which nginx && echo "Nginx ✓"
 which pgbouncer && echo "PgBouncer ✓"
@@ -109,8 +114,8 @@ Write-Host "=== [3/7] 启动服务 + 创建数据库 ===" -ForegroundColor Cyan
 wsl -d Ubuntu-24.04 -- bash -lc @"
 set -e
 
-# 启动 PostgreSQL 16
-sudo pg_ctlcluster 16 main start
+# 启动 PostgreSQL 18.7
+sudo pg_ctlcluster 18 main start
 # 创建数据库和用户
 sudo -u postgres psql -c "CREATE USER aggrelay PASSWORD '$env:AGGRELAY_DB_PASSWORD' CREATEDB;" 2>/dev/null || true
 sudo -u postgres psql -c "DROP DATABASE IF EXISTS aggrelay;"
@@ -135,7 +140,7 @@ pg_isready -h localhost -p 6432
 redis-cli -h 127.0.0.1 -a "$env:AGGRELAY_REDIS_PASSWORD" --no-auth-warning ping
 curl -s http://127.0.0.1/healthz || echo "(Nginx waiting for API..."
 echo ""
-echo "PostgreSQL 16 (5432) + PgBouncer (6432) + Redis 7.4 (6379) + Nginx (80) ✓"
+echo "PostgreSQL 18.7 (5432) + PgBouncer (6432) + Redis 7.4 (6379) + Nginx (80) ✓"
 "@
 
 # ========== [4] git clone Aggrelay ==========
@@ -198,8 +203,12 @@ CpuThreshold: 900
 
 Log:
   Level: info
-  Mode: console
+  Mode: file
+  Path: /data/Aggrelay/logs/app
   Encoding: json
+  KeepDays: 14
+  Compress: true
+  Rotation: daily
 
 Database:
   Host: 127.0.0.1
@@ -308,6 +317,9 @@ ExecStart=/usr/local/bin/aggrelay-api -config /etc/aggrelay/aggrelay-api.yaml
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65536
+ReadWritePaths=/data/Aggrelay
+StandardOutput=append:/data/Aggrelay/logs/app/service.stdout.log
+StandardError=append:/data/Aggrelay/logs/app/service.stderr.log
 
 [Install]
 WantedBy=multi-user.target
@@ -327,7 +339,8 @@ else
     set -a
     . /etc/aggrelay/aggrelay.env
     set +a
-    nohup /usr/local/bin/aggrelay-api -config /etc/aggrelay/aggrelay-api.yaml > /tmp/aggrelay.log 2>&1 &
+    nohup /usr/local/bin/aggrelay-api -config /etc/aggrelay/aggrelay-api.yaml \
+      > /data/Aggrelay/logs/app/service.stdout.log 2> /data/Aggrelay/logs/app/service.stderr.log &
     sleep 2
     echo "PID=\$(pgrep -f aggrelay-api)"
 fi
@@ -350,7 +363,7 @@ curl -s -o /dev/null -w "nginx readyz HTTP %{http_code}\n" http://127.0.0.1/read
 echo ""
 echo "=============================="
 echo " Aggrelay 在 WSL Ubuntu 24.04 上部署完成！"
-echo "  - PostgreSQL 16  + PgBouncer"
+echo "  - PostgreSQL 18.7  + PgBouncer"
 echo "  - Redis 7.4"
 echo "  - Nginx stable"
 echo "  - Aggrelay API (Go 1.27.4)"

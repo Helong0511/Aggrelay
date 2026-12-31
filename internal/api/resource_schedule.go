@@ -14,6 +14,7 @@ type ResourceScheduleHandler struct {
 	engine *resload.Engine
 }
 
+// NewResourceScheduleHandler 构造资源调度状态查询处理器。
 func NewResourceScheduleHandler(engine *resload.Engine) (*ResourceScheduleHandler, error) {
 	if engine == nil {
 		return nil, errors.New("资源调度器不能为空")

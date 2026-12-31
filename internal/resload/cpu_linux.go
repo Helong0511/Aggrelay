@@ -26,6 +26,8 @@ func applyOSCPUWeight(plan Allocation) string {
 		weight = 80
 	}
 	if path := cgroupCPUWeightPath(); path != "" {
+		// systemd 单元启用了 ProtectSystem=strict 且 CPUWeight 已由单元管控，
+		// 此时写入 cgroup 会失败并静默降级为 nice 调整；这是生产环境的预期行为。
 		if err := os.WriteFile(path, []byte(strconv.Itoa(weight)), 0o644); err == nil {
 			notes = append(notes, fmt.Sprintf("cpu.weight=%d", weight))
 		}

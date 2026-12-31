@@ -27,7 +27,7 @@ type fakeExtensionStore struct {
 }
 
 func (f *fakeExtensionStore) Catalog(context.Context) (*userx.Catalog, error) {
-	return &userx.Catalog{SubjectTypes: userx.SubjectTypes, PlatformRoles: userx.PlatformRoles}, nil
+	return &userx.Catalog{SubjectTypes: userx.SubjectTypes(), PlatformRoles: userx.PlatformRoles()}, nil
 }
 func (f *fakeExtensionStore) GetExtensions(context.Context, string, string) (*userx.UserExtensions, error) {
 	return &userx.UserExtensions{}, nil

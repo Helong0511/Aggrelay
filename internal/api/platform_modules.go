@@ -39,10 +39,10 @@ func (h *PlatformModulesHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := map[string]any{
-		"items":           list,
-		"total":           len(list),
-		"contributions":   contrib,
-		"route_bindings":  builtin.RouteBindings(),
+		"items":          list,
+		"total":          len(list),
+		"contributions":  contrib,
+		"route_bindings": builtin.RouteBindings(),
 	}
 	if h.gate != nil {
 		payload["route_bindings"] = h.gate.Bindings()

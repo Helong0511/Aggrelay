@@ -18,6 +18,7 @@ type Bounds struct {
 	StepShare       int
 }
 
+// DefaultBounds 根据 CPU、连接池与并发上限推导资源调度的安全边界。
 func DefaultBounds(poolMax, maxInFlight int, memoryBaseMiB int64) Bounds {
 	procs := runtime.NumCPU()
 	if procs < 1 {
@@ -55,6 +56,7 @@ func DefaultBounds(poolMax, maxInFlight int, memoryBaseMiB int64) Bounds {
 	}
 }
 
+// BaselineAllocation 返回平衡档位的基线资源分配。
 func BaselineAllocation(b Bounds) Allocation {
 	a := Allocation{
 		Profile:       ProfileBalanced,

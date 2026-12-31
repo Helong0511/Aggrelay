@@ -6,9 +6,10 @@
 //           ② 运行时解析 app.go 的 permitted() 集合，与前端清单 / 0016 回填 /
 //              0014+0017 策略基线 / bootstrap 默认权限做集合运算；
 //           ③ 解析迁移 SQL 的结构约束。
-// 边界：不连接数据库、不打开浏览器、不证明 SQL 在 PostgreSQL 16 上执行成功，
+// 边界：不连接数据库、不打开浏览器、不证明 SQL 在 PostgreSQL 18.7 上执行成功，
 //       也不证明多实例策略实时同步。运行时行为由 go test 与线上综合测试覆盖。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,7 +30,7 @@ const [
   rolesVue, usersVue, permissionsVue, auditVue, navJs, routerJs,
   workflow, gatesDoc, docIndex, spec
 ] = await Promise.all([
-  read("internal/app/app.go"),
+  await appSources(),
   read("internal/authz/authz.go"),
   read("internal/api/admin.go"),
   read("internal/rbac/store.go"),
@@ -217,9 +218,10 @@ test("G15-04 Casbin p/g 列序约定在迁移、视图与代码三处一致", ()
     "v_roles_catalog 的绑定统计必须按 v2=租户、v1=角色");
   assert.match(sql0016, /c\.ptype = 'p' AND c\.v2 = pc\.object AND c\.v3 = pc\.action/,
     "v_permission_catalog 的 in_use 必须按 p 规则 v2/v3 匹配");
-  assert.match(rbacGo, /INSERT INTO casbin_rule \(ptype, v0, v1, v2, v3, v4, v5\)[\s\S]*?VALUES \('g', \$1, \$2, \$3/,
-    "SetUserRoles 的 g 规则列序错误");
-  assert.match(rbacGo, /VALUES \('p', \$1, \$2, \$3, \$4/, "SetRolePermissions 的 p 规则列序错误");
+  assert.match(rbacGo, /INSERT INTO casbin_rule \(ptype, v0, v1, v2, v3, v4, v5\)[\s\S]*?SELECT 'g', \$1, name, \$2, '', '', '' FROM unnest/,
+    "SetUserRoles 的 g 规则批量列序错误");
+  assert.match(rbacGo, /SELECT 'p', \$1, \$2, item\.object, item\.action, '', ''\s+FROM unnest/,
+    "SetRolePermissions 的 p 规则批量列序错误");
   assert.match(authzGo, /AddNamedGroupingPolicy\("g", userID, role, tenantID\)/, "授权内核 g 规则列序被改动");
   assert.match(authzGo, /AddNamedPolicy\("p", role, tenantID, obj, act\)/, "授权内核 p 规则列序被改动");
 });
@@ -236,7 +238,7 @@ test("G15-05 角色实体化与功能清单接口真实落地，写入口拒绝�
   assert.match(rbacGo, /is_system/, "内置角色保护未落地");
   assert.match(rbacGo, /ErrRoleInUse/, "被引用角色删除保护未落地");
   assert.match(authzGo, /func \(a \*Enforcer\) RolesForUser\(/, "角色必须以 g 分组策略为权威");
-  assert.match(meGo, /RoleLister/, "/auth/me 未改为直接读取角色绑定");
+  assert.match(meGo, /RoleReader|RoleLister/, "/auth/me 未改为直接读取角色绑定");
   assert.match(authzGo, /func \(a \*Enforcer\) Reload\(/, "事务提交后缺少策略重载");
   assert.match(appGo, /adminHandler, err := api\.NewAdminHandler\(adminStore, enforcer\)/, "新处理器未装配");
 });

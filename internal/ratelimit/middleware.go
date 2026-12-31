@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -67,7 +66,7 @@ func recordRateLimited(r *http.Request, recorder audit.SecurityRecorder) {
 	if recorder == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.SecurityEvent{
 		EventType: audit.EventRateLimit,

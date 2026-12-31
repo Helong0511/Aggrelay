@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """登录防撞码 live：同一用户名快速连打应触发身份限流 429。
 
-依赖：
-  - C:\\Users\\18307\\AppData\\Local\\Temp\\agg_pw_ok.txt（SSH，仅部署后验证需要）
-  - 公网域名默认 https://yh-ad.com（AGGRELAY_TEST_BASE_URL 可覆盖）
+依赖（全部通过环境变量注入，不固化任何本机路径或真实资产）：
+  - AGGRELAY_TEST_BASE_URL：目标服务地址（默认 https://example.com）
 """
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ import string
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("AGGRELAY_TEST_BASE_URL", "https://yh-ad.com").rstrip("/")
+BASE = os.environ.get("AGGRELAY_TEST_BASE_URL", "https://example.com").rstrip("/")
 API = f"{BASE}/api/v1"
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "

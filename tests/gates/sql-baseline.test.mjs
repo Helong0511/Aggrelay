@@ -8,9 +8,10 @@
 //   ⑤ 说明文档包含 SQL 语句与完整创建/验收方法，verify.sql 清单与迁移同步。
 //
 // 真实执行：用 Node crypto 实时计算 deploy/migrations/*.sql 的 SHA-256，解析 SQL 文本做集合运算。
-// 边界：不连接数据库、不执行 SQL、不证明 DDL 在 PostgreSQL 16 上可执行；
+// 边界：不连接数据库、不执行 SQL、不证明 DDL 在 PostgreSQL 18.7 上可执行；
 //       实跑证据由 sql/verify.sql 在独立临时库执行并留档。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir, access } from "node:fs/promises";
@@ -38,7 +39,7 @@ const [
   read("sql/install.sql"), read("sql/verify.sql"), read("sql/README.md"),
   read(".github/workflows/quality.yml"), read("Makefile"),
   read("docs/standards/阶段门禁.md"), read("docs/README.md"), read("README.md"),
-  read("internal/app/app.go"), read("web/src/config/permission-catalog.js"),
+  await appSources(), read("web/src/config/permission-catalog.js"),
   read("internal/bootstrap/bootstrap.go"), read("internal/migrate/migrate.go")
 ]);
 
@@ -209,6 +210,7 @@ test("G17-07 数据库、角色、字符集与时区创建语句完整", () => {
   assert.match(sql01, /NOSUPERUSER NOCREATEDB NOCREATEROLE/, "应用角色必须最小权限");
   assert.ok(!/\bBEGIN\s*;/i.test(sql01), "CREATE DATABASE 不能在事务块内执行");
   assert.match(sql01, /db_password/, "口令必须经 psql 变量/环境变量注入");
+  assert.match(sql01, /db_locale/, "01 必须支持 -v db_locale 注入：Windows 无 C.UTF-8 locale");
   assert.ok(!/PASSWORD\s+'[A-Za-z0-9!@#$%^&*_.\-]{16,}'/.test(sql01),
     "不得在 SQL 中固化真实口令");
   assert.match(sql01, /gen_random_uuid\(\)/, "必须说明 PG13+ 内置 gen_random_uuid 边界");
@@ -321,4 +323,42 @@ test("G17-10 G17 已接入 CI、Makefile、阶段门禁、文档索引与 README
   assert.match(docIndex, /sql\/README\.md/, "文档索引未登记全量建库说明文档");
   assert.match(gatesDoc, /全量数据库基线/, "阶段门禁缺少 G17 主题说明");
   assert.match(sqlReadme, /G17/, "说明文档未声明验证门禁");
+});
+
+test("G17-11 首个管理员引导命令与实际 CLI 参数一致且口令不落命令行", async () => {
+  const sources = [
+    ["sql/install.sql", install],
+    ["sql/09_创建超级管理员.sql", await read("sql/09_创建超级管理员.sql")],
+    ["sql/README.md", sqlReadme],
+    ["docs/deployment/生产部署指南.md", await read("docs/deployment/生产部署指南.md")]
+  ];
+  for (const [name, text] of sources) {
+    assert.doesNotMatch(text, /-tenant-id\b/, `${name} 使用了不存在的 -tenant-id 参数（实际为 -tenant）`);
+    assert.doesNotMatch(text, /-password\s+'/, `${name} 把明文口令放在命令行参数中（实际只支持 -password-stdin）`);
+  }
+  assert.match(install, /-password-stdin/, "install.sql 完成提示未使用标准输入传口令");
+  assert.match(sources[1][1], /-password-stdin/, "09 说明未使用标准输入传口令");
+});
+
+test("G17-12 列注释必须指向真实列，不得把约束关键字当作字段", () => {
+  const columns = new Map();
+  for (const m of sql02.matchAll(
+    /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\s*\(([\s\S]*?)\n\);/gi)) {
+    const set = new Set();
+    for (const line of m[2].split("\n")) {
+      const text = line.trim();
+      if (!text || text.startsWith("--") ||
+        /^(CONSTRAINT|CHECK|PRIMARY|UNIQUE|FOREIGN|REFERENCES|EXCLUDE|ON)\b/i.test(text)) continue;
+      const col = text.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+[A-Za-z]/);
+      if (col) set.add(col[1].toLowerCase());
+    }
+    columns.set(m[1], set);
+  }
+  const comments = [...sql02.matchAll(/^COMMENT ON COLUMN (\w+)\.([A-Za-z_][A-Za-z0-9_]*)\b/gm)];
+  assert.ok(comments.length > 300, "表结构脚本的列注释数量异常");
+  for (const [, table, col] of comments) {
+    assert.ok(columns.has(table), `列注释引用了不存在的表 ${table}`);
+    assert.ok(columns.get(table).has(col.toLowerCase()),
+      `列注释 ${table}.${col} 指向不存在的列：install.sql 会在任何 PostgreSQL 上失败`);
+  }
 });

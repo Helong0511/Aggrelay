@@ -43,6 +43,7 @@ type taskPayload struct {
 	CreatorUserID  string `json:"creator_user_id"`
 }
 
+// 只读：包内初始化后禁止修改（含嵌套层级），避免并发写入触发 panic 或配置漂移。
 var taskTitles = map[string]string{
 	"task.created":           "你有新任务待处理",
 	"task.receipt.submitted": "任务已提交回执，待验收",

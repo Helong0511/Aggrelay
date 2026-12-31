@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // DefaultLockID 是母版固定的 advisory lock 标识（ASCII "Aggrelay" 的十六进制）。
@@ -133,6 +135,11 @@ func (e *LeaderElector) LeaderContext(ctx context.Context, renewInterval time.Du
 	go func() {
 		defer cancel()
 		defer func() { _ = e.Release() }()
+		defer func() {
+			if p := recover(); p != nil {
+				logx.Errorf("advisory lock 保活协程 panic: %v", p)
+			}
+		}()
 		ticker := time.NewTicker(renewInterval)
 		defer ticker.Stop()
 		for {

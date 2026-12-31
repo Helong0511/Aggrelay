@@ -25,6 +25,7 @@ type Traffic struct {
 	modules map[string]*moduleBucket
 }
 
+// NewTraffic 构造按模块分类的业务流量采样器。
 func NewTraffic() *Traffic {
 	return &Traffic{modules: map[string]*moduleBucket{}, samples: make([]float64, 0, 256)}
 }

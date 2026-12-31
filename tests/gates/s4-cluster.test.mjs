@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile, access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { appSources } from "./_app-sources.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (relative) => readFile(path.join(root, relative), "utf8");
@@ -13,7 +14,7 @@ const exists = async (relative) => {
   try { await access(path.join(root, relative)); return true; } catch { return false; }
 };
 
-const appGo = await read("internal/app/app.go");
+const appGo = await appSources();
 const configGo = await read("internal/config/config.go");
 const storageGo = await read("internal/storage/storage.go");
 const objectGo = await read("internal/storage/object.go");

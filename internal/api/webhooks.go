@@ -151,7 +151,7 @@ func (h *WebhookHandler) record(r *http.Request, tenantID, result, reason string
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	entry := audit.Event{
 		TenantID:  tenantID,

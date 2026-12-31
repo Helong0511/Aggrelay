@@ -29,12 +29,12 @@ type LoginLockStore interface {
 // LoginLockHandler 供超级管理员查看并解除临时登录锁定。
 type LoginLockHandler struct {
 	store LoginLockStore
-	roles RoleChecker
+	roles RoleReader
 	audit audit.Recorder
 }
 
 // NewLoginLockHandler 构造临时登录锁定处理器。
-func NewLoginLockHandler(store LoginLockStore, roles RoleChecker, recorder audit.Recorder) (*LoginLockHandler, error) {
+func NewLoginLockHandler(store LoginLockStore, roles RoleReader, recorder audit.Recorder) (*LoginLockHandler, error) {
 	if store == nil || roles == nil {
 		return nil, errors.New("临时登录锁定处理器依赖不能为空")
 	}
@@ -200,7 +200,7 @@ func (h *LoginLockHandler) recordUnlock(r *http.Request, claims *auth.Claims, re
 	if h.audit == nil || claims == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,

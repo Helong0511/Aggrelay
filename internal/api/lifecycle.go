@@ -1,4 +1,5 @@
-// Package api 提供用户生命周期 HTTP 处理器。
+// lifecycle.go 提供用户生命周期 HTTP 处理器。
+
 package api
 
 import (
@@ -25,19 +26,14 @@ type LifecycleStore interface {
 	Transition(ctx context.Context, input userlife.TransitionInput) (*userlife.Account, error)
 }
 
-// RoleChecker 提供操作人的角色绑定；*authz.Enforcer 已实现。
-type RoleChecker interface {
-	RolesForUser(tenantID, userID string) ([]string, error)
-}
-
 // LifecycleHandler 处理用户生命周期查询与受控迁移。
 type LifecycleHandler struct {
 	store LifecycleStore
-	roles RoleChecker
+	roles RoleReader
 }
 
 // NewLifecycleHandler 构造生命周期处理器。
-func NewLifecycleHandler(store LifecycleStore, roles RoleChecker) (*LifecycleHandler, error) {
+func NewLifecycleHandler(store LifecycleStore, roles RoleReader) (*LifecycleHandler, error) {
 	if store == nil || roles == nil {
 		return nil, errors.New("用户生命周期处理器依赖不能为空")
 	}

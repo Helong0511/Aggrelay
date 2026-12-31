@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PERMISSION_CATALOG } from "../web/src/config/permission-catalog.js";
 import { TEXT_CATALOG } from "../web/src/i18n/text-catalog.js";
+import { appSources } from "./gates/_app-sources.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => readFile(path.join(root, relative), "utf8");
@@ -17,7 +18,7 @@ const [
   read("internal/userlife/status.go"),
   read("internal/api/login.go"),
   read("internal/api/lifecycle.go"),
-  read("internal/app/app.go"),
+  appSources(),
   read("web/src/views/Users.vue"),
   read("web/src/components/UserLifecyclePanel.vue"),
   read("deploy/migrations/0027_user_lifecycle.sql"),

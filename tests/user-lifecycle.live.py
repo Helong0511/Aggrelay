@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """测试服务器用户生命周期联调（L-UL-01/02/03 API 侧）。
 
-依赖：
-  - C:\\Users\\18307\\AppData\\Local\\Temp\\agg_pw_ok.txt（SSH）
-  - 公网域名默认 https://yh-ad.com（可用 AGGRELAY_TEST_BASE_URL 覆盖）
-  - SSH 源站可用 AGGRELAY_TEST_SSH_HOST 覆盖
+依赖（全部通过环境变量注入，不固化任何本机路径或真实资产）：
+  - AGGRELAY_TEST_BASE_URL：目标服务地址（默认 https://example.com）
+  - AGGRELAY_TEST_SSH_HOST：SSH 源站地址，仅部署后验证需要
+  - AGGRELAY_TEST_SSH_PASSWORD 或 AGGRELAY_TEST_PASSWORD_FILE：SSH 口令
 """
 from __future__ import annotations
 
@@ -17,11 +17,24 @@ import urllib.request
 
 import paramiko
 
-BASE = os.environ.get("AGGRELAY_TEST_BASE_URL", "https://yh-ad.com").rstrip("/")
-SSH_HOST = os.environ.get("AGGRELAY_TEST_SSH_HOST", "43.159.228.15")
+BASE = os.environ.get("AGGRELAY_TEST_BASE_URL", "https://example.com").rstrip("/")
+SSH_HOST = os.environ.get("AGGRELAY_TEST_SSH_HOST", "")
 API = f"{BASE}/api/v1"
-PW = open(r"C:\Users\18307\AppData\Local\Temp\agg_pw_ok.txt", encoding="utf-8").read()
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+def ssh_password() -> str:
+    """跨平台读取 SSH 口令：优先环境变量，其次从指定文件读取（兼容 Windows 与 Ubuntu）。"""
+    pw = os.environ.get("AGGRELAY_TEST_SSH_PASSWORD", "")
+    if pw:
+        return pw
+    path = os.environ.get("AGGRELAY_TEST_PASSWORD_FILE", "")
+    if path:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    raise RuntimeError(
+        "缺少 SSH 凭证：请设置 AGGRELAY_TEST_SSH_PASSWORD 或 AGGRELAY_TEST_PASSWORD_FILE"
+    )
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -61,9 +74,11 @@ def http(method: str, url: str, body=None, headers=None, timeout=30):
 
 
 def ssh():
+    if not SSH_HOST:
+        raise RuntimeError("缺少 AGGRELAY_TEST_SSH_HOST，无法建立 SSH 连接")
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    c.connect(SSH_HOST, username="ubuntu", password=PW, timeout=30, allow_agent=False, look_for_keys=False)
+    c.connect(SSH_HOST, username="ubuntu", password=ssh_password(), timeout=30, allow_agent=False, look_for_keys=False)
     return c
 
 

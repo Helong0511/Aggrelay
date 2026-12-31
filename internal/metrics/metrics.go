@@ -1,4 +1,4 @@
-// Package metrics 定义并注册阶段 4 的业务指标。
+// Package metrics 定义并注册业务指标。
 // 指标注册到 Prometheus 默认注册表，由 /metrics 端点统一暴露。
 package metrics
 

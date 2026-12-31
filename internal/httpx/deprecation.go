@@ -1,8 +1,9 @@
-// Package httpx 的 API 弃用通知支持（契约条款 D-C10）。
+// API 弃用通知支持（契约条款 D-C10）。
 //
 // 按 HTTP 语义在命中弃用端点时输出 Deprecation / Sunset / Link 响应头。
 // 当前母版没有弃用端点，装配时传入空表即可，零行为变化；派生平台只需提供
 // 「METHOD /path → 弃用信息」映射即可启用，无需改动 handler。
+
 package httpx
 
 import "net/http"

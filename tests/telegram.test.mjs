@@ -17,7 +17,7 @@ test("Telegram 模块代码集中在独立目录", async () => {
   assert.match(page, /总开关/);
 });
 
-test("Telegram 总开关默认开启且配置写入数据表", async () => {
+test("Telegram 总开关默认开启且配置写入数据表，但不存在默认凭据", async () => {
   const migration = await read("deploy/migrations/0034_telegram_notify.sql");
   assert.match(migration, /enabled BOOLEAN NOT NULL DEFAULT true/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS telegram_settings/);
@@ -25,8 +25,13 @@ test("Telegram 总开关默认开启且配置写入数据表", async () => {
   const service = await read("internal/modules/telegram/service.go");
   assert.match(service, /refreshChanged/);
   assert.match(service, /revision/);
-  const defaults = await read("internal/modules/telegram/defaults.go");
-  assert.match(defaults, /defaultBotToken/);
-  assert.match(service, /ensureDefaultToken/);
-  assert.match(service, /setTokenIfEmpty|ensureDefaultToken/);
+  assert.match(service, /默认凭据零容忍/);
+  const forbidden = new RegExp(
+    ["default", "Bot", "Token"].join("") + "|" +
+    ["ensure", "Default", "Token"].join("") + "|" +
+    ["set", "Token", "IfEmpty"].join("")
+  );
+  assert.doesNotMatch(service, forbidden);
+  const store = await read("internal/modules/telegram/store.go");
+  assert.doesNotMatch(store, /setTokenIfEmpty/);
 });

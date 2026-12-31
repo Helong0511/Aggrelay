@@ -9,9 +9,10 @@
 //
 // 真实执行：用 Node crypto 独立计算 RFC 6238 的 SHA1 测试向量，与 Go 源码常量互证；
 //           运行时解析 app.go / SQL / 前端清单 / bootstrap 做集合运算；import 零依赖模块。
-// 边界：不连接数据库、不打开浏览器、不证明 SQL 在 PostgreSQL 16 上执行成功；
+// 边界：不连接数据库、不打开浏览器、不证明 SQL 在 PostgreSQL 18.7 上执行成功；
 //       SQL 实跑、CRUD 冒烟与浏览器回归由上线综合测试报告提供证据。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFile, access } from "node:fs/promises";
@@ -39,8 +40,8 @@ const [
   read("internal/userx/store_test.go"),
   read("internal/api/user_extension.go"),
   read("internal/api/mfa_challenge.go"),
-  read("internal/api/login.go"),
-  read("internal/app/app.go"),
+  (await read("internal/api/login.go")) + "\n" + (await read("internal/api/login_flow.go")),
+  await appSources(),
   read("internal/bootstrap/bootstrap.go"),
   read("deploy/migrations/0016_admin_configurable.sql"),
   read("deploy/migrations/0017_admin_policy_baseline.sql"),

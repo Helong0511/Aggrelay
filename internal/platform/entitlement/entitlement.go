@@ -11,7 +11,7 @@ type Scope string
 
 const (
 	ScopeTenant     Scope = "tenant"
-	ScopeCustomer   Scope = "customer"   // 下游语境中的客户/渠道/商户侧主体
+	ScopeCustomer   Scope = "customer" // 下游语境中的客户/渠道/商户侧主体
 	ScopeAgent      Scope = "agent"
 	ScopeDownstream Scope = "downstream" // 下游
 	ScopeUser       Scope = "user"

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
-	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
 
@@ -55,7 +54,7 @@ func recordDenied(r *http.Request, recorder audit.Recorder, claims *auth.Claims,
 	if recorder == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,

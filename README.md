@@ -2,7 +2,7 @@
 
 Aggrelay 是面向 4 核 CPU、8GB 内存、100GB 磁盘单机设计的 Go Web 后台管理框架项目，已在 Ubuntu 22.04.5 LTS 生产服务器完成部署验证。
 
-> 当前状态：已完成生产部署验证。目标单机为 Ubuntu 22.04.5 LTS（4 vCPU / 3.6GB RAM / 50GB），部署根目录 `/data/Aggrelay`；PostgreSQL 16、PgBouncer、Redis 7.4、Nginx 与 aggrelay-api 均已配置运行。阶段 1～5 全部能力（认证、租户 RBAC、登录限流与熔断、并发保护、幂等、安全事件、文件中心、任务中心、事件中心/Webhook、通知中心）已通过本机编译、测试、静态门禁与真实依赖集成验证。**母版仓库不固化真实生产 IP、域名与凭据**，实际部署信息与运维台账由派生平台在内部系统维护；完整的生产部署步骤见[生产部署指南](docs/deployment/生产部署指南.md)。
+> 当前状态：已完成生产部署验证。目标单机为 Ubuntu 22.04.5 LTS（4 vCPU / 3.6GB RAM / 50GB），部署根目录 `/data/Aggrelay`；PostgreSQL 16、PgBouncer、Redis 7.4、Nginx 与 aggrelay-api 均已配置运行（该生产部署为历史验证记录；项目目标版本已升级为 PostgreSQL 18.7，生产机升级待执行，见[版本策略 §5](docs/architecture/版本策略.md)）。阶段 1～5 全部能力（认证、租户 RBAC、登录限流与熔断、并发保护、幂等、安全事件、文件中心、任务中心、事件中心/Webhook、通知中心）已通过本机编译、测试、静态门禁与真实依赖集成验证。**母版仓库不固化真实生产 IP、域名与凭据**，实际部署信息与运维台账由派生平台在内部系统维护；完整的生产部署步骤见[生产部署指南](docs/deployment/生产部署指南.md)。
 
 ## 当前边界
 
@@ -96,7 +96,7 @@ npm run build:secure   # 构建 + 业务 chunk 混淆，部署使用
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/check-env.ps1
-node --test tests/gates/*.test.mjs   # G1～G18 全量静态门禁
+node --test "tests/gates/*.test.mjs" "tests/*.test.mjs" "tests/web/*.test.mjs"   # G1～G18 全量静态门禁与契约测试
 go build ./...
 go vet ./...
 go test ./...
@@ -117,7 +117,7 @@ go test ./...
 
 ## 生产部署
 
-详见[生产部署指南](docs/deployment/生产部署指南.md)，包含从全新 Ubuntu 22.04 服务器开始的完整步骤：系统调优、Go/PostgreSQL 16/PgBouncer/Redis 7.4/Nginx 安装与针对 3.6GB 内存的参数配置、目录结构、秘密管理、TLS 证书、数据库迁移、管理员引导、systemd 服务、备份恢复与运维手册。
+详见[生产部署指南](docs/deployment/生产部署指南.md)，包含从全新 Ubuntu 22.04 服务器开始的完整步骤：系统调优、Go/PostgreSQL 18.7/PgBouncer/Redis 7.4/Nginx 安装与针对 3.6GB 内存的参数配置、目录结构、秘密管理、TLS 证书、数据库迁移、管理员引导、systemd 服务、备份恢复与运维手册。
 
 ## 字符集
 

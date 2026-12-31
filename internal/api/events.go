@@ -176,7 +176,7 @@ func (h *EventHandler) record(r *http.Request, tenantID, userID, result, reason 
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	entry := audit.Event{
 		TenantID:  tenantID,

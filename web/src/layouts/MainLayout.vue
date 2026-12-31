@@ -161,6 +161,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { ArrowDown, SwitchButton, Clock, Menu, Search } from '@element-plus/icons-vue'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { useAuthStore } from '../stores/auth'
 import { isTestEnvironment } from '../utils/env'
 import { navigationGroups, findNavItem, isNavVisible } from '../config/navigation'
@@ -236,7 +237,10 @@ async function handleLogout() {
     auth.logout()
     notify.success(t('logoutSuccess'))
     router.push('/login')
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('MainLayout', 'logout failed', { error: String(err) })
+  }
 }
 </script>
 

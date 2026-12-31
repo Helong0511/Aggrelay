@@ -61,7 +61,10 @@ class Logger {
 
     // Remote batch flush (only WARN+)
     if (level >= LEVELS.WARN && this.remoteReporter) {
-      try { this.remoteReporter([entry]) } catch {}
+      // 远程上报为旁路能力，失败不得影响内存环形缓冲与主业务流程。
+      try { this.remoteReporter([entry]) } catch (err) {
+        console.warn('[logger] remote report failed', err)
+      }
     }
   }
 

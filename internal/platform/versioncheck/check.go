@@ -11,8 +11,8 @@ import (
 	"aggrelay/internal/coreversion"
 )
 
-// RequiredV2Migrations 是 V2.0 核心能力依赖的迁移版本（文件名去 .sql）。
-var RequiredV2Migrations = []string{
+// requiredV2Migrations 是核心能力依赖的迁移版本（文件名去 .sql；包内只读）。
+var requiredV2Migrations = []string{
 	"0026_v2_core_settings_scheduler_api",
 	"0027_user_lifecycle",
 	"0028_userlife_unfreeze_job",
@@ -20,6 +20,11 @@ var RequiredV2Migrations = []string{
 	"0030_openapi_key_owner",
 	"0031_scheduler_job_delete_permission",
 	"0032_resource_schedule",
+}
+
+// RequiredV2Migrations 返回必需迁移版本列表的独立副本，避免调用方改写共享表。
+func RequiredV2Migrations() []string {
+	return append([]string(nil), requiredV2Migrations...)
 }
 
 // Report 是启动版本核对结果。
@@ -37,7 +42,7 @@ func Check(ctx context.Context, db *sql.DB, required []string) (*Report, error) 
 		return nil, fmt.Errorf("数据库连接不能为空")
 	}
 	if len(required) == 0 {
-		required = append([]string(nil), RequiredV2Migrations...)
+		required = RequiredV2Migrations()
 	}
 	report := &Report{
 		Product:     coreversion.Product,

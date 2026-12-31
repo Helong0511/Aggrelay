@@ -40,6 +40,23 @@ const (
 	// maxUploadCleanupIntervalMinutes 是分片会话过期清理间隔的硬边界：1 天。
 	maxUploadCleanupIntervalMinutes = 1440
 
+	// 配置校验的具名上下限，避免校验逻辑散布裸数值。
+	minPort, maxPort                               = 1, 65535
+	minHTTPTimeoutMs                               = 1000
+	minScheduleIntervalMs, maxScheduleIntervalMs   = 500, 5000
+	defaultScheduleIntervalMs                      = 1000
+	minConnLifetimeSeconds, maxConnLifetimeSeconds = 60, 3600
+	minDBConnectTimeoutMs, maxDBConnectTimeoutMs   = 500, 10000
+	minReadHeaderTimeoutMs, maxReadHeaderTimeoutMs = 1000, 10000
+	minIdleTimeoutMs, maxIdleTimeoutMs             = 10000, 120000
+	minShutdownTimeoutMs, maxShutdownTimeoutMs     = 5000, 60000
+	maxLoginBurst                                  = 1000
+	minRateLimitKeys, maxRateLimitKeys             = 100, 100000
+	maxJWTTTLMinutes                               = 1440
+	minPollIntervalMs, maxPollIntervalMs           = 100, 60000
+	maxLeaseSeconds, maxBackoffSeconds             = 3600, 3600
+	msPerSecond                                    = 1000
+
 	// 网络绑定模式：loopback 保持原始单机安全边界，private/any 供组件分离与集群档位使用。
 	bindLoopback = "loopback"
 	bindPrivate  = "private"
@@ -465,7 +482,7 @@ func (c *Config) Validate() error {
 	if err := c.validateHTTPHost(); err != nil {
 		return err
 	}
-	if c.Port < 1 || c.Port > 65535 {
+	if c.Port < minPort || c.Port > maxPort {
 		return fmt.Errorf("HTTP Port 超出范围: %d", c.Port)
 	}
 	if c.MaxConns < 1 || c.MaxConns > limits.HTTPMaxConns {
@@ -475,7 +492,7 @@ func (c *Config) Validate() error {
 	if c.MaxBytes < 1 || c.MaxBytes > limits.MaxRequestBodyBytes {
 		return fmt.Errorf("HTTP MaxBytes 必须在 1..%d 之间，当前为 %d", limits.MaxRequestBodyBytes, c.MaxBytes)
 	}
-	if c.Timeout < 1000 || c.Timeout > int64(limits.HTTPTimeoutMaxMs) {
+	if c.Timeout < minHTTPTimeoutMs || c.Timeout > int64(limits.HTTPTimeoutMaxMs) {
 		return fmt.Errorf("HTTP Timeout 必须在 1000..%d 毫秒之间（档位 %s），当前为 %d",
 			limits.HTTPTimeoutMaxMs, def.Name, c.Timeout)
 	}
@@ -493,9 +510,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if c.ResourceSchedule.IntervalMs == 0 {
-		c.ResourceSchedule.IntervalMs = 1000
+		c.ResourceSchedule.IntervalMs = defaultScheduleIntervalMs
 	}
-	if c.ResourceSchedule.IntervalMs < 500 || c.ResourceSchedule.IntervalMs > 5000 {
+	if c.ResourceSchedule.IntervalMs < minScheduleIntervalMs || c.ResourceSchedule.IntervalMs > maxScheduleIntervalMs {
 		return fmt.Errorf("ResourceSchedule IntervalMs 必须在 500..5000 之间，当前为 %d", c.ResourceSchedule.IntervalMs)
 	}
 	if c.ResourceSchedule.MemoryLimitMiB < 0 || c.ResourceSchedule.MemoryLimitMiB > 65536 {
@@ -533,7 +550,7 @@ func (d DatabaseConf) validate(allowRemote bool, maxOpen int) error {
 	if err := validateDependencyHost(d.Host, "数据库", allowRemote); err != nil {
 		return err
 	}
-	if d.Port < 1 || d.Port > 65535 {
+	if d.Port < minPort || d.Port > maxPort {
 		return fmt.Errorf("数据库 Port 超出范围: %d", d.Port)
 	}
 	if strings.TrimSpace(d.Name) == "" || strings.TrimSpace(d.User) == "" {
@@ -550,13 +567,13 @@ func (d DatabaseConf) validate(allowRemote bool, maxOpen int) error {
 	if d.MaxIdleConns < 0 || d.MaxIdleConns > d.MaxOpenConns {
 		return fmt.Errorf("数据库 MaxIdleConns 必须在 0..MaxOpenConns 之间")
 	}
-	if d.ConnMaxLifetimeSeconds < 60 || d.ConnMaxLifetimeSeconds > 3600 {
+	if d.ConnMaxLifetimeSeconds < minConnLifetimeSeconds || d.ConnMaxLifetimeSeconds > maxConnLifetimeSeconds {
 		return fmt.Errorf("数据库 ConnMaxLifetimeSeconds 必须在 60..3600 之间")
 	}
 	if d.ConnMaxIdleTimeSeconds < 30 || d.ConnMaxIdleTimeSeconds > 600 {
 		return fmt.Errorf("数据库 ConnMaxIdleTimeSeconds 必须在 30..600 之间")
 	}
-	if d.ConnectTimeoutMs < 500 || d.ConnectTimeoutMs > 10000 {
+	if d.ConnectTimeoutMs < minDBConnectTimeoutMs || d.ConnectTimeoutMs > maxDBConnectTimeoutMs {
 		return fmt.Errorf("数据库 ConnectTimeoutMs 必须在 500..10000 之间")
 	}
 	return nil
@@ -592,7 +609,7 @@ func (r RedisConf) validate(allowRemote bool, maxConcurrent int) error {
 	if mode == "sentinel" && strings.TrimSpace(r.MasterName) == "" {
 		return fmt.Errorf("Redis Mode=sentinel 时必须提供 MasterName")
 	}
-	if r.Port < 1 || r.Port > 65535 {
+	if r.Port < minPort || r.Port > maxPort {
 		return fmt.Errorf("Redis Port 超出范围: %d", r.Port)
 	}
 	if r.MaxConcurrent < 1 || r.MaxConcurrent > maxConcurrent {
@@ -611,16 +628,16 @@ func (r RedisConf) validate(allowRemote bool, maxConcurrent int) error {
 }
 
 func (a AppConf) validate(maxInFlight int) error {
-	if a.ReadHeaderTimeoutMs < 1000 || a.ReadHeaderTimeoutMs > 10000 {
+	if a.ReadHeaderTimeoutMs < minReadHeaderTimeoutMs || a.ReadHeaderTimeoutMs > maxReadHeaderTimeoutMs {
 		return fmt.Errorf("App ReadHeaderTimeoutMs 必须在 1000..10000 之间")
 	}
-	if a.IdleTimeoutMs < 10000 || a.IdleTimeoutMs > 120000 {
+	if a.IdleTimeoutMs < minIdleTimeoutMs || a.IdleTimeoutMs > maxIdleTimeoutMs {
 		return fmt.Errorf("App IdleTimeoutMs 必须在 10000..120000 之间")
 	}
 	if a.MaxHeaderBytes < 8192 || a.MaxHeaderBytes > 65536 {
 		return fmt.Errorf("App MaxHeaderBytes 必须在 8192..65536 之间")
 	}
-	if a.ShutdownTimeoutMs < 5000 || a.ShutdownTimeoutMs > 60000 {
+	if a.ShutdownTimeoutMs < minShutdownTimeoutMs || a.ShutdownTimeoutMs > maxShutdownTimeoutMs {
 		return fmt.Errorf("App ShutdownTimeoutMs 必须在 5000..60000 之间")
 	}
 	if a.MaxInFlight < 1 || a.MaxInFlight > maxInFlight {
@@ -633,7 +650,7 @@ func (r RateLimitConf) validate() error {
 	if r.LoginPerSecond < 0.1 || r.LoginPerSecond > 100 {
 		return fmt.Errorf("RateLimit LoginPerSecond 必须在 0.1..100 之间，当前为 %v", r.LoginPerSecond)
 	}
-	if r.LoginBurst < 1 || r.LoginBurst > 1000 {
+	if r.LoginBurst < minPort || r.LoginBurst > maxLoginBurst {
 		return fmt.Errorf("RateLimit LoginBurst 必须在 1..1000 之间，当前为 %d", r.LoginBurst)
 	}
 	if r.LoginIdentityPerSecond < 0.05 || r.LoginIdentityPerSecond > 10 {
@@ -642,7 +659,7 @@ func (r RateLimitConf) validate() error {
 	if r.LoginIdentityBurst < 1 || r.LoginIdentityBurst > 100 {
 		return fmt.Errorf("RateLimit LoginIdentityBurst 必须在 1..100 之间，当前为 %d", r.LoginIdentityBurst)
 	}
-	if r.MaxKeys < 100 || r.MaxKeys > 100000 {
+	if r.MaxKeys < minRateLimitKeys || r.MaxKeys > maxRateLimitKeys {
 		return fmt.Errorf("RateLimit MaxKeys 必须在 100..100000 之间，当前为 %d", r.MaxKeys)
 	}
 	return nil
@@ -682,7 +699,7 @@ func (a AuthConf) validate() error {
 	if strings.TrimSpace(a.JWTIssuer) == "" || strings.TrimSpace(a.JWTAudience) == "" {
 		return fmt.Errorf("Auth JWTIssuer 和 JWTAudience 不能为空")
 	}
-	if a.JWTTTLMinutes < 1 || a.JWTTTLMinutes > 1440 {
+	if a.JWTTTLMinutes < minPort || a.JWTTTLMinutes > maxJWTTTLMinutes {
 		return fmt.Errorf("Auth JWTTTLMinutes 必须在 1..1440 之间，当前为 %d", a.JWTTTLMinutes)
 	}
 	return nil
@@ -718,7 +735,7 @@ type EventWorkerConf struct {
 // applyDefaults 为未显式设置的字段填充默认值，兼容缺失可选段的配置与直接构造。
 func (e *EventWorkerConf) applyDefaults() {
 	if e.PollIntervalMs == 0 {
-		e.PollIntervalMs = 1000
+		e.PollIntervalMs = defaultScheduleIntervalMs
 	}
 	if e.BatchSize == 0 {
 		e.BatchSize = 10
@@ -733,18 +750,18 @@ func (e *EventWorkerConf) applyDefaults() {
 		e.BackoffBaseSeconds = 1
 	}
 	if e.BackoffMaxSeconds == 0 {
-		e.BackoffMaxSeconds = 3600
+		e.BackoffMaxSeconds = maxBackoffSeconds
 	}
 }
 
 func (e EventWorkerConf) validate() error {
-	if e.PollIntervalMs < 100 || e.PollIntervalMs > 60000 {
+	if e.PollIntervalMs < minPollIntervalMs || e.PollIntervalMs > maxPollIntervalMs {
 		return fmt.Errorf("EventWorker PollIntervalMs 必须在 100..60000 之间，当前为 %d", e.PollIntervalMs)
 	}
 	if e.BatchSize < 1 || e.BatchSize > 100 {
 		return fmt.Errorf("EventWorker BatchSize 必须在 1..100 之间，当前为 %d", e.BatchSize)
 	}
-	if e.LeaseSeconds < 1 || e.LeaseSeconds > 3600 {
+	if e.LeaseSeconds < minPort || e.LeaseSeconds > maxLeaseSeconds {
 		return fmt.Errorf("EventWorker LeaseSeconds 必须在 1..3600 之间，当前为 %d", e.LeaseSeconds)
 	}
 	if e.MaxAttempts < 1 || e.MaxAttempts > 100 {
@@ -753,7 +770,7 @@ func (e EventWorkerConf) validate() error {
 	if e.BackoffBaseSeconds < 1 || e.BackoffBaseSeconds > 60 {
 		return fmt.Errorf("EventWorker BackoffBaseSeconds 必须在 1..60 之间，当前为 %d", e.BackoffBaseSeconds)
 	}
-	if e.BackoffMaxSeconds < e.BackoffBaseSeconds || e.BackoffMaxSeconds > 3600 {
+	if e.BackoffMaxSeconds < e.BackoffBaseSeconds || e.BackoffMaxSeconds > maxBackoffSeconds {
 		return fmt.Errorf("EventWorker BackoffMaxSeconds 必须在 Base..3600 之间，当前为 %d", e.BackoffMaxSeconds)
 	}
 	return nil
@@ -853,7 +870,7 @@ func (d DatabaseConf) DSN() string {
 	}
 	query := url.Values{}
 	query.Set("sslmode", d.SSLMode)
-	query.Set("connect_timeout", strconv.Itoa(int(math.Ceil(float64(d.ConnectTimeoutMs)/1000))))
+	query.Set("connect_timeout", strconv.Itoa(int(math.Ceil(float64(d.ConnectTimeoutMs)/msPerSecond))))
 	// PgBouncer 处于 transaction 池且未启用协议级 prepared statements，
 	// 因此禁止 pgx 缓存命名语句。
 	query.Set("default_query_exec_mode", "exec")
@@ -1016,7 +1033,7 @@ func (d DatabaseConf) ReadDSN() string {
 	}
 	query := url.Values{}
 	query.Set("sslmode", d.SSLMode)
-	query.Set("connect_timeout", strconv.Itoa(int(math.Ceil(float64(d.ConnectTimeoutMs)/1000))))
+	query.Set("connect_timeout", strconv.Itoa(int(math.Ceil(float64(d.ConnectTimeoutMs)/msPerSecond))))
 	query.Set("default_query_exec_mode", "exec")
 	query.Set("application_name", "aggrelay-api-reader")
 	u.RawQuery = query.Encode()

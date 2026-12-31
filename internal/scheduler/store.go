@@ -53,18 +53,18 @@ var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,63}$`)
 
 // Job 是任务定义。
 type Job struct {
-	ID             string     `json:"id"`
-	TenantID       string     `json:"tenant_id,omitempty"`
-	ModuleCode     string     `json:"module_code"`
-	JobKey         string     `json:"job_key"`
-	Name           string     `json:"name"`
-	CronExpr       string     `json:"cron_expr"`
-	HandlerKey     string     `json:"handler_key"`
-	Enabled        bool       `json:"enabled"`
-	TimeoutSeconds int        `json:"timeout_seconds"`
-	MaxRetries     int        `json:"max_retries"`
-	Description    string     `json:"description"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID             string    `json:"id"`
+	TenantID       string    `json:"tenant_id,omitempty"`
+	ModuleCode     string    `json:"module_code"`
+	JobKey         string    `json:"job_key"`
+	Name           string    `json:"name"`
+	CronExpr       string    `json:"cron_expr"`
+	HandlerKey     string    `json:"handler_key"`
+	Enabled        bool      `json:"enabled"`
+	TimeoutSeconds int       `json:"timeout_seconds"`
+	MaxRetries     int       `json:"max_retries"`
+	Description    string    `json:"description"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Run 是一次执行记录。

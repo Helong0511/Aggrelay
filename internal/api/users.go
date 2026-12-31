@@ -157,7 +157,7 @@ func (h *CreateUserHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	if integrated {
 		if h.reload != nil && len(req.Roles) > 0 {
-			if err := h.reload.Reload(); err != nil {
+			if err := h.reload.Reload(r.Context()); err != nil {
 				logx.WithContext(r.Context()).Errorf("创建用户后重载授权策略失败: %v", err)
 			}
 		}
@@ -203,7 +203,7 @@ func (h *CreateUserHandler) record(r *http.Request, tenantID, userID, result, re
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  tenantID,
@@ -284,7 +284,7 @@ func (h *UserListHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "用户名过滤必须为不超过 128 字节的合法 UTF-8")
 		return
 	}
-	// 阶段 8：状态筛选在服务端执行（原先只有前端当前页过滤），并已进入游标指纹，
+	// 状态筛选在服务端执行（原先只有前端当前页过滤），并已进入游标指纹，
 	// 翻页途中改变筛选条件会被 assertListCursorBinding 拒绝，避免跨页漏数。
 	status := strings.TrimSpace(query.Get("status"))
 	switch status {

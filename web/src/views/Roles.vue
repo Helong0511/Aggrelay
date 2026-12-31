@@ -120,6 +120,7 @@ import { Refresh, Plus, Search, UserFilled } from '@element-plus/icons-vue'
 import { t } from '../i18n'
 import api from '../utils/request'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { formatDateTime } from '../utils/datetime'
 import { useAuthStore } from '../stores/auth'
 import { ROLE_SOURCE } from '../config/permission-catalog'
@@ -229,7 +230,10 @@ async function remove(row) {
     await api.delete(`/api/v1/roles/${encodeURIComponent(row.name)}`)
     notify.success(t('角色已删除'))
     await load()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Roles', 'delete role failed', { error: String(err) })
+  }
 }
 
 onMounted(load)

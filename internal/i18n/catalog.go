@@ -6,6 +6,7 @@ package i18n
 //
 // 技术标识（字段名、请求头名、枚举值、单位）保持原样，不译；
 // 译文只描述客户端可采取的动作，不回显内部实现、SQL 或堆栈信息。
+// 只读：包内初始化后禁止修改（含嵌套层级），避免并发写入触发 panic 或配置漂移。
 var englishMessages = map[string]string{
 	"内部错误":                 "Internal server error",
 	"limit 必须为 1..100 的整数": "limit must be an integer between 1 and 100",

@@ -16,6 +16,10 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	// 嵌入 IANA 时区数据库：Windows 依赖 Go 自带 zoneinfo.zip，而 Ubuntu 依赖
+	// 系统 tzdata 包；静态编译（CGO_ENABLED=0）嵌入后两平台时区解析行为完全一致，
+	// 最小化安装或容器化部署也不会因缺少 /usr/share/zoneinfo 而启动失败。
+	_ "time/tzdata"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
@@ -271,8 +275,13 @@ func candidateKeys(lang, fallback string) []string {
 var defaultCatalog = func() *Catalog {
 	c := NewCatalog(DefaultLanguage)
 	// zh-CN 为源语言：无需条目，Translate 恒等返回原文。
-	_ = c.Register(DefaultLanguage, map[string]string{})
-	_ = c.Register("en", englishMessages)
+	// 目录是编译期常量，注册失败属不可恢复的装配错误，启动期 fail-fast。
+	if err := c.Register(DefaultLanguage, map[string]string{}); err != nil {
+		panic(fmt.Sprintf("注册默认语言目录失败: %v", err))
+	}
+	if err := c.Register("en", englishMessages); err != nil {
+		panic(fmt.Sprintf("注册英文译文目录失败: %v", err))
+	}
 	return c
 }()
 

@@ -57,6 +57,7 @@ func describeReason(reason string) string {
 	}
 }
 
+// 只读：包内初始化后禁止修改（含嵌套层级），避免并发写入触发 panic 或配置漂移。
 var reasonLabels = map[string]string{
 	"invalid_credentials":      "用户名或密码错误",
 	"invalid_challenge_ticket": "二次验证票据无效或已过期",

@@ -32,6 +32,9 @@ func (a *admitter) Acquire(ctx context.Context, class string) func() {
 		return func() {}
 	}
 	deadline := time.Now().Add(80 * time.Millisecond)
+	// 复用单个 timer：避免每次让行都分配短命定时器（最多 8 次 → 1 次）。
+	timer := time.NewTimer(10 * time.Millisecond)
+	defer timer.Stop()
 	for {
 		a.mu.Lock()
 		limit := a.limit[class]
@@ -62,7 +65,8 @@ func (a *admitter) Acquire(ctx context.Context, class string) func() {
 				}
 				a.mu.Unlock()
 			}
-		case <-time.After(10 * time.Millisecond):
+		case <-timer.C:
+			timer.Reset(10 * time.Millisecond)
 		}
 	}
 }

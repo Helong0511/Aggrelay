@@ -110,6 +110,7 @@ export const TEXT_CATALOG = {
     "已驳回注册申请": "Registration request rejected",
     "已验收": "Accepted",
     "当前页通知已全部标记为已读": "All notifications on this page marked as read",
+    "有 {p0} 条通知标记失败，请重试": "{p0} notification(s) could not be marked as read; please retry",
     "待处理": "Pending",
     "待处理任务": "Pending tasks",
     "待审核": "Awaiting review",

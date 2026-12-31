@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 05 创建函数与数据库事件（触发器）
--- 目标 PostgreSQL 16 / UTF-8 / UTC。
+-- 目标 PostgreSQL 18.7 / UTF-8 / UTC。
 --
 -- 【事实源】deploy/migrations/0016 §1/§8 与 0018 §8：
 --   0016 建立 aggrelay_set_updated_at() 并为 8 张表挂载 BEFORE UPDATE 触发器，

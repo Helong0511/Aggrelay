@@ -6,7 +6,7 @@
         "cpuCores": 4,
         "memoryMiB": 8192,
         "diskGB": 100,
-        "operatingSystem": "Ubuntu 24.04 LTS"
+        "operatingSystem": "Ubuntu 22.04.5 LTS"
     },
     "hostReserveMiB": 1792,
     "services": {

@@ -18,7 +18,7 @@ func newMockAdapter(t *testing.T) (*SQLAdapter, sqlmock.Sqlmock) {
 		t.Fatalf("创建 sqlmock 失败: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return NewSQLAdapter(db), mock
+	return NewSQLAdapter(context.Background(), db), mock
 }
 
 // normalize 将多行 SQL 折叠为单行并转义，供 sqlmock 以正则匹配。
@@ -237,11 +237,14 @@ func TestSavePolicyWritesAllRules(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec(normalize(`DELETE FROM casbin_rule`)).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(normalize(insertPolicyQuery)).
-		WithArgs("p", roleAdm, tenantA, objUser, "POST", "", "").
+	// 批量 unnest 写入后，p/g 两组各一次 Exec，与策略条数无关。
+	mock.ExpectExec(normalize(batchInsertPoliciesQuery)).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectExec(normalize(insertPolicyQuery)).
-		WithArgs("g", userOne, roleAdm, tenantA, "", "", "").
+	mock.ExpectExec(normalize(batchInsertPoliciesQuery)).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(2, 1))
 	expectVersionBump(mock, 2)
 	mock.ExpectCommit()
@@ -266,8 +269,9 @@ func TestSavePolicyRollsBackOnFailure(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec(normalize(`DELETE FROM casbin_rule`)).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(normalize(insertPolicyQuery)).
-		WithArgs("p", roleAdm, tenantA, objUser, "POST", "", "").
+	mock.ExpectExec(normalize(batchInsertPoliciesQuery)).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnError(errors.New("insert failed"))
 	mock.ExpectRollback()
 

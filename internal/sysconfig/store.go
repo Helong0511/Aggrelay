@@ -25,15 +25,15 @@ var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_.]{1,63}$`)
 
 // Setting 是一条普通系统配置。
 type Setting struct {
-	ID           string    `json:"id"`
-	TenantID     string    `json:"tenant_id"`
-	Key          string    `json:"key"`
-	Value        string    `json:"value"`
-	ValueType    string    `json:"value_type"`
-	Description  string    `json:"description"`
-	IsPublic     bool      `json:"is_public"`
-	UpdatedBy    string    `json:"updated_by,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	Key         string    `json:"key"`
+	Value       string    `json:"value"`
+	ValueType   string    `json:"value_type"`
+	Description string    `json:"description"`
+	IsPublic    bool      `json:"is_public"`
+	UpdatedBy   string    `json:"updated_by,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Store 抽象系统配置读写。

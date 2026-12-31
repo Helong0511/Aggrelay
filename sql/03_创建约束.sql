@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Aggrelay 标准平台全量基线 · 03 创建约束（外键 / CHECK / 域约束）
--- 目标 PostgreSQL 16 / UTF-8 / UTC。
+-- 目标 PostgreSQL 18.7 / UTF-8 / UTC。
 --
 -- 【事实源】deploy/migrations 中通过 ALTER TABLE ... ADD CONSTRAINT 追加的 27 个具名约束
 --   （0007 / 0016 / 0018 / 0027），加上 files_status_check 的最终态，一比一落地。

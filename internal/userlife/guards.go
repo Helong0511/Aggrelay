@@ -34,6 +34,7 @@ type LastAdminGuard struct {
 	db queryRower
 }
 
+// NewLastAdminGuard 构造「必须保留至少一名有效超级管理员」的注销守卫。
 func NewLastAdminGuard(db *sql.DB) *LastAdminGuard {
 	return &LastAdminGuard{db: db}
 }

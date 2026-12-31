@@ -1,4 +1,5 @@
-// Package userlife 提供统一的用户生命周期状态机、保护规则与持久化能力。
+// 用户生命周期状态机、保护规则与持久化能力。
+
 package userlife
 
 import (
@@ -29,6 +30,7 @@ const (
 	OperationRestoreClosed = "restore_closed"
 )
 
+// 只读：包内初始化后禁止修改（含嵌套层级），避免并发写入触发 panic 或配置漂移。
 var transitionTable = map[string]map[string]string{
 	StatusActive: {
 		OperationFreeze:       StatusFrozen,

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const specPath = path.join(root, "docs/api/openapi.json");
-const appPath = path.join(root, "internal/app/app.go");
+const appSourceText = await appSources();
 
 const spec = JSON.parse(await readFile(specPath, "utf8"));
 
@@ -87,7 +88,7 @@ test("OpenAPI 版本、服务器与操作标识有效", () => {
 });
 
 test("契约路由与应用注册路由完全一致", async () => {
-  const source = await readFile(appPath, "utf8");
+  const source = appSourceText;
   const registered = new Set();
   for (const match of source.matchAll(/\{Method: http\.Method(Get|Post|Put|Patch|Delete), Path: "([^"]+)"/g)) {
     // go-zero 注册路径使用 :id 形式，契约使用 {id} 形式，此处统一后再比较。

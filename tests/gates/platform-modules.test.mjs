@@ -1,5 +1,6 @@
 // G18 平台模块目录门禁：目录分层、内置模块注册与 Features 双轨。
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -28,7 +29,7 @@ test("G18-01 平台与业务模块目录分层清晰", async () => {
 });
 
 test("G18-02 app 装配使用 builtin.Build 且暴露平台模块只读 API", async () => {
-  const appGo = await read("internal/app/app.go");
+  const appGo = await appSources();
   assert.match(appGo, /builtin\.Build\(features\)/, "启动必须校验内置模块启用集");
   assert.match(appGo, /\/api\/v1\/platform\/modules/, "必须注册平台模块 API");
   assert.match(appGo, /permitted\("\/api\/v1\/platform\/modules",\s*http\.MethodGet/,

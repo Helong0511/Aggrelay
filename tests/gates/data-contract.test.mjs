@@ -1,4 +1,5 @@
 import test from "node:test";
+import { appSources } from "./_app-sources.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir, access } from "node:fs/promises";
 import path from "node:path";
@@ -187,7 +188,7 @@ test("G6 源码解析与时限基线不得劣化", async () => {
 
 test("G6 破坏性契约变更具备配置灰度开关与接入证据", async () => {
   const configGo = await readFile(path.join(root, "internal/config/config.go"), "utf8");
-  const appGo = await readFile(path.join(root, "internal/app/app.go"), "utf8");
+  const appGo = await appSources();
   const responseGo = await readFile(path.join(root, "internal/api/response.go"), "utf8");
   const idempotencyGo = await readFile(path.join(root, "internal/idempotency/middleware.go"), "utf8");
   const strictGo = await readFile(path.join(root, "internal/httpx/strictjson.go"), "utf8");

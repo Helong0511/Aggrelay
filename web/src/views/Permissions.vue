@@ -206,6 +206,7 @@ import { Refresh, Check, Search } from '@element-plus/icons-vue'
 import { t } from '../i18n'
 import api from '../utils/request'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { useAuthStore } from '../stores/auth'
 import {
   PERMISSION_CATALOG, ROLES, ROLE_SOURCE, CATALOG_SOURCE,
@@ -480,7 +481,10 @@ async function quickToggle(row, enabled) {
   try {
     await api.put(`${CATALOG_SOURCE}/${row.id}`, catalogPayload({ ...row, enabled }))
     await loadCatalog()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Permissions', 'toggle catalog item failed', { error: String(err) })
+  }
 }
 
 onMounted(loadAll)

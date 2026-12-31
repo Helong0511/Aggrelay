@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -38,7 +37,7 @@ type AuthzUserStore interface {
 	FindByID(ctx context.Context, tenantID, id string) (*user.User, error)
 }
 
-// RoleCatalog 抽象角色定义查询。阶段 8 起角色可由租户自定义，
+// RoleCatalog 抽象角色定义查询。自角色可配置化后，角色可由租户自定义，
 // 写入口必须查库确认角色已登记且启用，不能只依赖内置角色白名单。
 // 未注入时退回内置角色白名单，保证精简档位与既有测试行为不变。
 type RoleCatalog interface {
@@ -331,7 +330,7 @@ func (h *AuthzHandler) record(r *http.Request, claims *auth.Claims, action, resu
 	if h.audit == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.Event{
 		TenantID:  claims.TenantID,

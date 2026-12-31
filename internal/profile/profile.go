@@ -79,6 +79,7 @@ func allFeatures() Features {
 	}
 }
 
+// 只读：包内初始化后禁止修改（含嵌套层级），避免并发写入触发 panic 或配置漂移。
 var definitions = map[Name]Definition{
 	L1: {
 		Name:        L1,

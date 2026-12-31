@@ -73,6 +73,7 @@
 import { t } from '../i18n'
 import { ref, computed, onMounted } from 'vue'
 import notify from '../utils/notify'
+import logger from '../utils/logger'
 import { Search, Upload, Refresh, Download, Delete, RefreshLeft, Folder } from '@element-plus/icons-vue'
 import api, { downloadWithAuth } from '../utils/request'
 import { formatDateTime } from '../utils/datetime'
@@ -179,7 +180,10 @@ async function del(row) {
     await api.delete(`/api/v1/files/${row.id}`)
     notify.success(t('已移入回收站'))
     reload()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Files', 'delete file failed', { error: String(err) })
+  }
 }
 
 async function restore(row) {
@@ -187,7 +191,10 @@ async function restore(row) {
     await api.post(`/api/v1/files/${row.id}/restore`)
     notify.success(t('「{p0}」已恢复', { p0: row.file_name }))
     reload()
-  } catch {}
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    logger.warn('Files', 'restore file failed', { error: String(err) })
+  }
 }
 
 onMounted(reload)

@@ -18,11 +18,14 @@ import (
 	"aggrelay/internal/httpx"
 )
 
-const maxOpenAPIBody = 1 << 20 // 1 MiB
+const (
+	maxOpenAPIBody       = 1 << 20 // 1 MiB：与开放 API 契约声明的请求体上限一致
+	maxEchoResponseBytes = 1 << 18 // 256 KiB：限制演示回显响应，避免转义放大
+)
 
 // OpenAPIHandler 管理开放 API 定义，并处理固定入口调用。
 type OpenAPIHandler struct {
-	store   *apiregistry.Store
+	store    *apiregistry.Store
 	handlers *apiregistry.HandlerRegistry
 	// 简易进程内分钟限流：endpointID -> window
 	mu      sync.Mutex
@@ -319,18 +322,36 @@ func (h *OpenAPIHandler) allowRate(endpointID string, limit int) bool {
 	return true
 }
 
-// EchoOpenHandler 内置演示处理器：回显 JSON，不触发任何支付/业务副作用。
+// EchoOpenHandler 内置演示处理器：严格解析并回显 JSON，不触发任何支付/业务副作用。
+// 与所有开放 API 处理器一致，先限体再严格解码（拒绝非法 JSON、空体与尾随垃圾），
+// 并对序列化后的响应设置上限，防止 JSON 转义造成请求/响应放大。
 func EchoOpenHandler(w http.ResponseWriter, r *http.Request, ep apiregistry.Endpoint) error {
 	var payload any
-	_ = json.NewDecoder(r.Body).Decode(&payload)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	return json.NewEncoder(w).Encode(map[string]any{
+	if err := httpx.DecodeStrict(w, r, maxOpenAPIBody, &payload); err != nil {
+		if errors.Is(err, httpx.ErrBodyTooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "请求体过大")
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", "请求体不是合法 JSON")
+		}
+		return nil
+	}
+	encoded, err := json.Marshal(map[string]any{
 		"endpoint": ep.EndpointKey,
 		"echo":     payload,
 		"status":   "ok",
 	})
+	if err != nil {
+		return err
+	}
+	if len(encoded) > maxEchoResponseBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "回显内容过大")
+		return nil
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, err = w.Write(encoded)
+	return err
 }
 
 // PingOpenHandler 连通性探测；仅返回 ok，不含敏感信息。

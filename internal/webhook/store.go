@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/logx"
 
+	"aggrelay/internal/background"
 	"aggrelay/internal/event"
 )
 
@@ -121,16 +122,9 @@ func RunCleanup(ctx context.Context, store *PostgresStore, interval, retention t
 	if store == nil || interval <= 0 || retention <= 0 || batch <= 0 {
 		return
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		purgeOnce(ctx, store, retention, batch)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+	})
 }
 
 func purgeOnce(ctx context.Context, store *PostgresStore, retention time.Duration, batch int) {

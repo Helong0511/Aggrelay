@@ -65,7 +65,7 @@ export const NAV_ITEMS = [
     permission: { object: '/api/v1/notifications', action: 'GET' }
   },
   {
-    path: '/open-api', labelKey: 'openApi', icon: 'Link', group: 'groupExtension', component: 'OpenAPI', order: 110,
+    path: '/open-api', labelKey: 'openAPI', icon: 'Link', group: 'groupExtension', component: 'OpenAPI', order: 110,
     extension: true,
     permission: { object: '/api/v1/open-api/endpoints', action: 'GET' }
   },

@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/logx"
+
+	"aggrelay/internal/background"
 )
 
 const (
@@ -122,7 +124,7 @@ func RunSecurityCleanup(ctx context.Context, recorder *PostgresSecurityRecorder,
 	if retention <= 0 {
 		retention = DefaultSecurityRetention
 	}
-	cleanup := func() {
+	background.RunTicker(ctx, interval, func(ctx context.Context) {
 		removed, err := recorder.DeleteBefore(ctx, time.Now().Add(-retention), securityCleanupBatch)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -133,22 +135,7 @@ func RunSecurityCleanup(ctx context.Context, recorder *PostgresSecurityRecorder,
 		if removed > 0 {
 			logx.Infof("清理过期安全事件 %d 条", removed)
 		}
-	}
-	cleanup()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			cleanup()
-		}
-	}
+	})
 }
 
 // normalizeSecurityEvent 校验并规范化事件字段，禁止写入未知事件类型。

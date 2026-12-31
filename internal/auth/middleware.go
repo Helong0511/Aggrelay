@@ -78,7 +78,7 @@ func recordAuthFailure(r *http.Request, recorder audit.SecurityRecorder, reason 
 	if recorder == nil {
 		return
 	}
-	ctx, cancel := httpx.DetachedContext(r, 2*time.Second)
+	ctx, cancel := httpx.DetachedAuditContext(r)
 	defer cancel()
 	event := audit.SecurityEvent{
 		EventType: audit.EventAuthFailure,

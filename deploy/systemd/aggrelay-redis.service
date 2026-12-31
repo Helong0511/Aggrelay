@@ -32,7 +32,7 @@ RestrictSUIDSGID=true
 UMask=0077
 RuntimeDirectory=redis
 StateDirectory=redis
-LogsDirectory=redis
+# Redis 日志必须由 /etc/redis/aggrelay-redis.conf 写入 /data/Aggrelay/logs/redis，禁止使用系统日志目录。
 ReadWritePaths=/var/lib/redis /data/Aggrelay/logs/redis /run/redis
 
 [Install]

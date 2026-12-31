@@ -100,6 +100,7 @@ type SettingsInput struct {
 	IncludeFailure  *bool  `json:"include_failure"`
 }
 
+// 只读：包内初始化后禁止修改（含嵌套层级），避免并发写入触发 panic 或配置漂移。
 var defaultRules = []Rule{
 	{EventKey: "auth.login", Label: "登录", Enabled: true},
 	{EventKey: "auth.login.lock", Label: "登录锁定", Enabled: true},
@@ -157,18 +158,6 @@ ON CONFLICT (tenant_id, event_key) DO NOTHING`, tenantID, rule.EventKey, rule.La
 		if err != nil {
 			return fmt.Errorf("初始化 Telegram 操作规则失败: %w", err)
 		}
-	}
-	return nil
-}
-
-func (s *store) setTokenIfEmpty(ctx context.Context, tenantID string, enc []byte) error {
-	_, err := s.db.ExecContext(ctx, `
-UPDATE telegram_settings
-SET bot_token_enc = $2, revision = revision + 1, updated_at = now()
-WHERE tenant_id = $1::uuid
-  AND (bot_token_enc IS NULL OR octet_length(bot_token_enc) = 0)`, tenantID, enc)
-	if err != nil {
-		return fmt.Errorf("写入 Telegram 默认令牌失败: %w", err)
 	}
 	return nil
 }
@@ -370,20 +359,6 @@ WHERE tenant_id = $1::uuid`, tenantID); err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-func (s *store) ruleEnabled(ctx context.Context, tenantID, eventKey string) (bool, bool, error) {
-	var enabled bool
-	err := s.db.QueryRowContext(ctx, `
-SELECT enabled FROM telegram_notify_rules WHERE tenant_id = $1::uuid AND event_key = $2`,
-		tenantID, eventKey).Scan(&enabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	return enabled, true, nil
 }
 
 func (s *store) addLog(ctx context.Context, tenantID, eventKey, status, detail string) {

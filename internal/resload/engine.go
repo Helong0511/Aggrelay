@@ -48,6 +48,7 @@ type pendingEval struct {
 	due    time.Time
 }
 
+// NewEngine 构造按秒级周期采集并调整进程资源配额的调度引擎。
 func NewEngine(opt Options, store *Store) *Engine {
 	if opt.Interval <= 0 {
 		opt.Interval = time.Second
